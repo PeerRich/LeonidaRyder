@@ -18,6 +18,9 @@ pub shareable extern service Audio {
 /// CoreBluetooth. Events come as tab-separated text; see `ble.Link`.
 pub extern service Bluetooth {
     fn scan(on: bool) = "lr_ble_scan"
+    /// Finds devices this Mac is already connected to, by their services, and the one with this identifier.
+    fn look(services: [u8], id: [u8]) = "lr_ble_look"
+    fn settings(permission: bool) = "lr_ble_settings"
     fn connect(device: u32, on: bool) = "lr_ble_connect"
     fn notify(value: u32, on: bool) = "lr_ble_notify"
     fn read(value: u32) = "lr_ble_read"

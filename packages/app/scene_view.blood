@@ -6,7 +6,7 @@ priv fn scene_text(s: App) -> str {
     if s.teach_left > 0 { return "Learning: ${s.teaching.name()}  ${TEACH - s.teach_left} of $TEACH" }
     if s.settings.scene.force is .Some(f) { return "${f.name()}  ·  by hand" }
     let name = s.scene.name()
-    if !s.model.ready() { return "$name  ·  by Triangle" }
+    if !s.model.ready() { return "$name  ·  not taught, by Triangle" }
     if s.scout.last is .Some(g) {
         let percent = "${shown(g.sure * 100.0, 0)} %"
         return if g.scene == s.scene { "$name  ·  $percent" } else { "$name  ·  looks like ${std.text.lower(g.scene.name())}, $percent" }
@@ -22,6 +22,7 @@ priv fn scene_lamp(mut v: ui.View<Msg>, key: str, s: App) {
 /// On top of the game: the state, and the buttons to teach.
 priv fn scene_hud(mut v: ui.View<Msg>, s: App) {
     scene_lamp(mut v, "scene", s)
+    if s.settings.scene.force is .None && !s.model.ready() && s.teach_left == 0 { soft(mut v, "untaught", "Teach two of these, or press Y") }
     v.row("teach", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
         soft(mut v, "label", "Teach")
         for i in 0..ride.SCENES.len() {
@@ -60,7 +61,10 @@ priv fn scene_page(mut v: ui.View<Msg>, s: App) {
             v.spacer("gap", .Fill, fixed(1.0))
             scene_lamp(mut v, "lamp", s)
         }
-        soft(mut v, "key", "Y changes this while you ryde.")
+        if c.force is .None && !s.model.ready() {
+            body(mut v, "untaught", "You need to teach it first: at least two of bike, on foot and car. Until then it goes only by Triangle, which gets off and back on, and can be wrong.")
+        }
+        soft(mut v, "key", "Y changes this while you ryde. If it is wrong, choose by hand.")
         v.row("dials", ui.Box { gap: 24.0 }) { mut v =>
             dial(mut v, s, .SceneEvery, "Look at the game every", "s", 0.5, 5.0, 0.5, 260.0)
             dial(mut v, s, .SceneChecks, "Looks that have to agree", "", 1.0, 6.0, 1.0, 260.0)
@@ -74,7 +78,7 @@ priv fn scene_page(mut v: ui.View<Msg>, s: App) {
     }
     panel(mut v, "teach", "Teach it your game", .Fill) { mut v =>
         soft(mut v, "how", "While you ryde, press 1 on the bike, 2 on foot and 3 in a car, or click the buttons over the game. Each time it learns from $TEACH pictures.")
-        soft(mut v, "more", "Do it a few times: by day and night, in different places, and on foot next to a parked bike or car. Until it knows two of them, it goes by Triangle alone.")
+        soft(mut v, "more", "Do it a few times: by day and night, in different places, and on foot next to a parked bike or car.")
         v.row("known", ui.Box { gap: 10.0, align: .Center }) { mut v =>
             for x in ride.SCENES {
                 v.col(x.1, ui.Box { w: fixed(130.0), gap: 2.0 }) { mut v =>

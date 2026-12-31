@@ -300,7 +300,7 @@ test "app: getting off lets go of R2 at once" {
     let s = App { playing: true, pictures: 1 }
     s.on(.Pick { preset: .Fast })
     s.on(.Detect)
-    after(mut s, 1000)
+    after(mut s, 3000)
     assert s.pad.r2 > 200
     s.hands = pad.State { buttons: pad.TRIANGLE }
     after(mut s, 16)
@@ -317,4 +317,68 @@ test "app: the keys and the lamp for the scene over the game" {
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     assert w.a11y.speak(ui.key("stage").child("over").child("line").child("small").child("scene").child("t")).contains("On the bike")
+}
+
+test "app: settings with only the bike's name find the bike in another app's hands and learn its identifier" {
+    let old = std.json.decode<Settings>("{\"bike\":\"Sport01-8374\",\"host\":\"10.0.0.9\",\"lean_center\":4.0,\"scene\":{\"on\":true}}") catch { _ => Settings {} }
+    assert old.bike == "Sport01-8374" && old.bike_id == "" && old.host == "10.0.0.9" && old.lean_center == 4.0
+    let s = App { settings: old }
+    s.recall_bike()
+    assert s.scanning && !s.simulate
+    s.hear_radio("state\t5\t0")
+    s.hear_radio("found\t0\t\tSport01-8374\t1826\tCB72\tconnected")
+    assert s.orders.view_of() == [ble.Order.Connect { device: 0 }] && !s.unsaved
+    assert device_text(s.link, s.link.devices[0]) == "Connecting  1826"
+    s.hear_radio("connected\t0")
+    assert s.unsaved && s.settings.bike_id == "CB72" && s.settings.bike == "Sport01-8374"
+    let back = std.json.decode<Settings>(std.json.encode(s.settings)) catch { _ => Settings {} }
+    assert std.json.encode(back) == std.json.encode(s.settings)
+    // Next time straight to the identifier.
+    let t = App { settings: back }
+    t.recall_bike()
+    t.hear_radio("state\t5\t0")
+    assert t.link.seek(t.scanning, 0).view_of() == [ble.Order.Look { id: "CB72" }]
+    s.on(.Leave { device: 0 })
+    assert s.settings.bike == "" && s.settings.bike_id == ""
+}
+
+test "app: says why there is no bike" {
+    let s = App { settings: Settings { bike: "Sport01-8374" } }
+    s.recall_bike()
+    s.hear_radio("state\t3\t0")
+    assert bike_trouble(s).contains("Privacy & Security > Bluetooth")
+    s.on(.BluetoothSettings)
+    assert s.orders.view_of() == [ble.Order.Settings { permission: true }]
+    s.hear_radio("state\t3\t1")
+    assert bike_trouble(s).contains("Screen Time")
+    s.hear_radio("state\t4\t0")
+    assert bike_trouble(s).contains("turned off")
+    s.hear_radio("state\t5\t0")
+    assert bike_trouble(s) == ""
+    s.now_ms = 20000
+    assert bike_trouble(s).starts_with("Sport01-8374 can't be found")
+}
+
+test "app: with detection on and nothing taught, the bike goes on driving" {
+    let s = App { playing: true, pictures: 1 }
+    s.on(.Pick { preset: .Fast })
+    s.on(.Detect)
+    assert scene_text(s).contains("not taught")
+    // Getting on with Triangle, then a long ryde.
+    s.hands = pad.State { buttons: pad.TRIANGLE }
+    after(mut s, 200)
+    s.hands = pad.State {}
+    after(mut s, 20000)
+    assert s.scene == .Bike && s.pad.r2 > 200 && s.look_every() == 0
+    // It fell over.
+    s.on(.Voice)
+    s.hear_voice("1\tpick up")
+    let pressed = false
+    for _ in 0..100u64 { s.advance(8.0); if s.pad.pressed(pad.TRIANGLE) { pressed = true } }
+    assert pressed && s.scene == .Bike && s.pad.r2 > 200
+    // Chosen by hand it stays, whatever Triangle does.
+    s.on(.Force { to: .Some(.Bike) })
+    s.hands = pad.State { buttons: pad.TRIANGLE }
+    after(mut s, 200)
+    assert s.scene == .Bike && s.pad.r2 > 200
 }

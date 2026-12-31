@@ -11,14 +11,16 @@ priv fn radio(mut s: App, mut buffer: Vec<u8>) needs { mac.Bluetooth } {
         let n = mac.Bluetooth.next(mut buffer)
         if n == 0 { break }
         let event = std.text.from_utf8_lossy(buffer[0..n])
-        let orders = s.link.handle(event, s.now_ms)
-        for o in move orders { s.orders.push(move o) }
+        s.hear_radio(event)
     }
     if s.link.poll(s.now_ms) is .Some(o) { s.orders.push(move o) }
+    for o in s.link.seek(s.scanning, s.now_ms) { s.orders.push(o.clone()) }
     let orders = std.mem.take(mut s.orders)
     for o in move orders {
         match o {
             .Connect { device } => mac.Bluetooth.connect(device, true)
+            .Look { id } => mac.Bluetooth.look(std.bytes.of_str(ble.LOOK_FOR), std.bytes.of_str(id))
+            .Settings { permission } => mac.Bluetooth.settings(permission)
             .Disconnect { device } => mac.Bluetooth.connect(device, false)
             .Notify { value } => mac.Bluetooth.notify(value, true)
             .Quiet { value } => mac.Bluetooth.notify(value, false)
@@ -86,15 +88,13 @@ pub fn main() -> u8 {
         let s = App { settings: Settings.load() }
         s.lessons = load_lessons()
         s.model = ride.Model.of(s.lessons)
-        s.simulate = s.settings.bike.is_empty()
+        s.recall_bike()
         s.setup.host = s.settings.host.clone()
         s.setup.step = next_step(s.settings)
         let args = std.os.args()
         s.launch(args)
         if args.is_empty() && s.settings.auto_connect && s.settings.paired is .Some(_) { s.start(false) }
         s.ryde.lean.center = s.settings.lean_center
-        s.link.wanted = s.settings.bike.clone()
-        s.scanning = !s.settings.bike.is_empty()
 
         provide { rp.Rider.Session(wheel.share(), sink.share()) } { scope {
             let worker = fork { work(jobs, sink) }

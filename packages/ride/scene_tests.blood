@@ -90,6 +90,8 @@ test "scene: after Triangle on foot one picture is enough to get on, and a door 
 test "scene: without lessons Triangle alone gets off and back on, in the vehicle from before" {
     let s = Scout { }
     s.know(.Car)
+    s.pedalling = true
+    for _ in 0..10u64 { let _ = s.step(on(), false, false, 250.0) }
     // Held for long it still counts once.
     for _ in 0..20u64 { assert s.step(on(), true, false, 100.0) == .Foot }
     let _ = s.step(on(), false, false, 100.0)
@@ -158,4 +160,27 @@ test "profiles: on foot leaning turns the camera or steps sideways" {
     assert look.right_x > 15000 && look.left_x == 0
     let (_, step) = walk(mut r, SceneConfig { on: true, lean_looks: false }, 0.0)
     assert step.left_x > 30000 && step.right_x == 0
+}
+
+test "scene: without lessons getting on the bike or picking it up does not take the bike away" {
+    let s = Scout {}
+    // The game begins on foot; Triangle gets on.
+    assert s.step(on(), true, false, 8.0) == .Bike
+    s.pedalling = true
+    for _ in 0..40u64 { assert s.step(on(), false, false, 250.0) == .Bike }
+    // It fell over.
+    s.pick_up = true
+    assert s.step(on(), true, false, 8.0) == .Bike
+    s.pick_up = false
+    for _ in 0..10u64 { assert s.step(on(), false, false, 250.0) == .Bike }
+    assert s.step(on(), true, false, 8.0) == .Foot
+}
+
+test "scene: automatic goes on from what was chosen by hand, but not from passing over it" {
+    let s = Scout { scene: .Foot }
+    let bike = SceneConfig { on: true, force: .Some(.Bike) }
+    let _ = s.step(bike, false, false, 200.0)
+    assert s.step(on(), false, false, 8.0) == .Foot
+    for _ in 0..10u64 { let _ = s.step(bike, false, false, 250.0) }
+    assert s.step(on(), false, false, 8.0) == .Bike
 }

@@ -51,7 +51,7 @@ pub const VOICE_BUTTONS: [(u32, str); 18] = [
 pub fn default_commands() -> Vec<Command> {
     [
         Command { name: "Kick while ryding", phrases: "fuck off, piss off, verpiss dich, hau ab", buttons: pad.SQUARE }
-        Command { name: "Pick up the bike", phrases: "pick up, aufheben, heb auf", buttons: pad.TRIANGLE }
+        Command { name: PICK_UP, phrases: "pick up, aufheben, heb auf", buttons: pad.TRIANGLE }
         Command { name: "Bunny hop", phrases: "bunny hop, hop, jump, hüpfen, spring", buttons: pad.CIRCLE }
         Command { name: "Get off the bike", phrases: "get off, absteigen, steig ab", buttons: pad.TRIANGLE, press: .Hold, ms: 600.0 }
         Command { name: "Ring the bell", phrases: "horn, ring ring, honk, hupe, klingel", buttons: pad.L3 }
@@ -98,6 +98,9 @@ pub fn words_of(text: str) -> Vec<str> {
     if !word.is_empty() { words.push(word) }
     words
 }
+
+/// The command that never gets off the bike, although it presses the same button.
+pub const PICK_UP: str = "Pick up the bike"
 
 /// The alternatives of a command, each as its words.
 pub fn Command.spoken(c: Command) -> Vec<Vec<str>> {

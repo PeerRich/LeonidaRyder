@@ -45,7 +45,7 @@ The app only counts a look when the best scene is well ahead of the second. With
 - **A trained Core ML model.** Create ML's image classifier is a small classifier on top of the same kind of feature print. It would need a large set of labelled pictures, and with few pictures the logistic regression above was no better than the average.
 - **Rumble.** The PS5 sends the controller's vibration as a sound-like signal. It says that something shakes, not what, and depends on the game's vibration setting.
 - **Cadence.** It says what you do, not where the character is.
-- **Triangle alone.** On foot it also opens doors and picks things up, so the app would soon be wrong. It is only used alone until two scenes have been taught.
+- **Triangle alone.** On foot it also opens doors and picks things up, so the app would soon be wrong. It is only used alone until two scenes have been taught, and then only gets off a bike or car that has been pedalled for 2 seconds. So getting on at the start does not count as getting off, and neither does the voice command that picks up the bike.
 
 ## Cost
 

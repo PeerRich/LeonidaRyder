@@ -172,7 +172,18 @@ pub struct Scout {
     getting_on: bool = false
     /// Triangle was pressed in a vehicle, so the character has just got off.
     got_off: bool = false
+    /// Whether somebody pedals, and whether Triangle comes from asking to pick up the bike.
+    pub pedalling: bool = false
+    pub pick_up: bool = false
+    /// How long the vehicle has been pedalled, and how long the scene has been chosen by hand.
+    pedalled_ms: f64 = 0.0
+    forced_ms: f64 = 0.0
 }
+
+/// Pedalling this long shows that the character is in a vehicle.
+priv const PROOF_MS: f64 = 2000.0
+/// A scene chosen by hand for this long is where automatic goes on from.
+priv const FORCED_MS: f64 = 2000.0
 
 /// After getting off, the vehicle is still in the middle of the picture for a moment.
 priv const OFF_MS: f64 = 2500.0
@@ -185,6 +196,7 @@ priv fn Scout.go(mut s: Scout, to: Scene) {
     if to != .Foot { s.vehicle = to }
     s.streak = 0
     s.getting_on = false
+    s.pedalled_ms = 0.0
 }
 
 /// Sets the scene for certain, as when somebody has just taught it.
@@ -205,18 +217,29 @@ pub fn Scout.look(mut s: Scout, c: SceneConfig, guess: Option<Guess>) {
 
 /// Advances by `dt_ms`. `triangle` is whether it is held, `taught` whether pictures can tell. Answers with the scene.
 pub fn Scout.step(mut s: Scout, c: SceneConfig, triangle: bool, taught: bool, dt_ms: f64) -> Scene {
-    s.triangle_ms_ago += std.f64.clamp(dt_ms, 0.0, 250.0)
+    let dt = std.f64.clamp(dt_ms, 0.0, 250.0)
+    s.triangle_ms_ago += dt
+    if s.pedalling && s.scene != .Foot { s.pedalled_ms += dt }
     if triangle && !s.triangle {
         s.triangle_ms_ago = 0.0
         // In a vehicle Triangle always gets off. At once, because R2 is the trigger of a gun on foot.
-        s.got_off = s.scene != .Foot
-        if s.got_off { s.go(.Foot) } else { s.getting_on = true }
+        // Without lessons nothing could put a mistake right. Then it only gets off a vehicle that has been pedalled:
+        // before that, Triangle was to get on, and "pick up" is about a bike that has fallen over.
+        let stays = !taught && (s.pedalled_ms < PROOF_MS || s.pick_up)
+        s.got_off = s.scene != .Foot && !stays
+        if s.scene != .Foot && stays { s.pedalled_ms = 0.0 } else if s.got_off { s.go(.Foot) } else { s.getting_on = true }
     }
     s.triangle = triangle
     // On foot it also opens doors. Without lessons there is nothing better to go by.
     if s.getting_on && !taught && s.triangle_ms_ago >= ON_MS { let back = s.vehicle; s.go(back) }
     if !c.on { return .Bike }
-    c.force ?? s.scene
+    if c.force is .Some(f) {
+        s.forced_ms += dt
+        if s.forced_ms >= FORCED_MS { s.know(f) }
+        return f
+    }
+    s.forced_ms = 0.0
+    s.scene
 }
 
 /// On foot: how far the stick is pushed for walking and running, and how often L3 was clicked to get there.

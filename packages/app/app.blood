@@ -33,6 +33,7 @@ pub enum Msg {
     ResetCommands { sure: bool }
     Center
     Scan
+    BluetoothSettings
     Connect { device: u32 }
     Leave { device: u32 }
     Subscribe { value: u32, on: bool }
@@ -115,7 +116,7 @@ pub struct App {
     pub page: Page = .Ryde
     pub settings: Settings = Settings {}
     pub ryde: ride.Ryde = ride.Ryde {}
-    pub link: ble.Link = ble.Link.new("")
+    pub link: ble.Link = ble.Link.new()
     pub simulate: bool = true
     pub sim_cadence: f64 = 0.0
     pub sim_speed: f64 = 0.0
@@ -240,6 +241,8 @@ pub fn App.advance(mut s: App, dt_ms: f64) {
     } else if s.simulate { s.ryde.lean.observe(.Some(s.sim_lean + s.ryde.lean.center)) }
     let speed = s.speed()
     // Triangle counts wherever it comes from: a controller, the keyboard or the voice.
+    s.scout.pedalling = speed > 0.0 || s.cadence() > 0.0
+    s.scout.pick_up = s.voice.last == ride.PICK_UP && s.voice.last_ms_ago < 1000.0
     s.scene = s.scout.step(s.settings.scene, s.pad.pressed(pad.TRIANGLE), s.model.ready(), dt_ms)
     let bike = s.ryde.step_in(s.settings.ride, s.settings.scene, s.scene, s.cadence(), speed, dt_ms)
     if s.camera == mac.CAMERA_ON && s.settings.gesture.on && s.fingers.number != s.looked_at {
@@ -250,6 +253,28 @@ pub fn App.advance(mut s: App, dt_ms: f64) {
     s.pad = pad.merge(s.pad, s.voice.step(s.settings.voice, dt_ms))
     s.distance_m += speed / 3600.0 * dt_ms
     if speed > 0.0 || s.cadence() > 0.0 { s.moving_ms += dt_ms }
+}
+
+/// Goes on with the bike in the settings.
+pub fn App.recall_bike(mut s: App) {
+    s.link.wanted = s.settings.bike.clone()
+    s.link.wanted_id = s.settings.bike_id.clone()
+    s.simulate = !s.link.remembers()
+    s.scanning = s.link.remembers()
+}
+
+/// Saves which bike to connect to, once that has changed.
+priv fn App.keep_bike(mut s: App) {
+    if s.settings.bike == s.link.wanted && s.settings.bike_id == s.link.wanted_id { return }
+    s.settings.bike = s.link.wanted.clone()
+    s.settings.bike_id = s.link.wanted_id.clone()
+    s.unsaved = true
+}
+
+/// Takes in an event from the Bluetooth radio.
+pub fn App.hear_radio(mut s: App, event: str) {
+    for o in s.link.handle(event, s.now_ms) { s.orders.push(o.clone()) }
+    s.keep_bike()
 }
 
 /// How often to look at a game picture, in milliseconds; 0 when there is nothing to learn from it.
@@ -373,15 +398,17 @@ pub fn App.on(mut s: App, move msg: Msg) {
             if sure { s.settings.voice.commands = ride.default_commands(); s.editing = .None; s.voice_changed() }
         }
         .Center => { s.ryde.lean.calibrate(); s.settings.lean_center = s.ryde.lean.center; s.unsaved = true }
-        .Scan => { s.scanning = !s.scanning }
+        .Scan => { s.scanning = !s.scanning; s.link.hurry() }
+        .BluetoothSettings => { s.orders.push(.Settings { permission: s.link.radio == 3 }) }
         .Connect { device } => {
-            for d in s.link.devices { if d.id == device { s.link.wanted = d.name.clone() } }
-            s.settings.bike = s.link.wanted.clone()
-            s.unsaved = true
+            for o in s.link.join(device, s.now_ms) { s.orders.push(o.clone()) }
+            s.keep_bike()
             s.simulate = false
-            s.orders.push(.Connect { device })
         }
-        .Leave { device } => { s.link.wanted = ""; s.settings.bike = ""; s.unsaved = true; s.orders.push(.Disconnect { device }) }
+        .Leave { device } => {
+            for o in s.link.leave(device) { s.orders.push(o.clone()) }
+            s.keep_bike()
+        }
         .Subscribe { value, on } => { s.orders.push(if on { .Notify { value } } else { .Quiet { value } }) }
         .Read { value } => { s.orders.push(.Read { value }) }
         .ClearLog => { s.link.log.clear() }

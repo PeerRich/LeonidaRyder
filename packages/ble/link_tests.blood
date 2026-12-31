@@ -2,8 +2,8 @@ namespace ble
 
 fn bike() -> Link {
     let l = Link {}
-    let _ = l.handle("state\t5", 0)
-    let _ = l.handle("found\t0\t-60\tFS-1A2B\t1826,FFF0", 0)
+    let _ = l.handle("state\t5\t0", 0)
+    let _ = l.handle("found\t0\t-60\tFS-1A2B\t1826,FFF0\tAA-0\tad", 0)
     let _ = l.handle("connected\t0", 0)
     l
 }
@@ -25,8 +25,9 @@ test "link: reconnects only to the chosen bike" {
     let l = bike()
     assert l.handle("disconnected\t0\tlost", 0).is_empty()
     l.wanted = "FS-1A2B"
-    assert l.handle("found\t0\t-70\tFS-1A2B\t", 0).view_of() == [Order.Connect { device: 0 }]
-    assert l.handle("found\t1\t-70\tOther\t", 0).is_empty()
+    assert l.handle("found\t0\t-70\tFS-1A2B\t\tAA-0\tad", 0).view_of() == [Order.Connect { device: 0 }]
+    assert l.handle("found\t1\t-70\tOther\t\tAA-1\tad", 0).is_empty()
+    let _ = l.handle("connected\t0", 0)
     assert l.handle("disconnected\t0\tlost", 0).view_of() == [Order.Connect { device: 0 }]
     assert l.devices.len() == 2 && l.devices[0].services == "1826,FFF0"
 }
@@ -44,7 +45,85 @@ test "link: polls FitShow only once it listens, alternating two harmless questio
 
 test "link: odd events are ignored" {
     let l = bike()
-    for e in ["", "value", "value\t9\tZZ", "value\t0\tZZ", "char\tx\ty\t1\t2\t3", "found\t1", "state\tabc", "disconnected\t77\t"] {
+    for e in ["", "value", "value\t9\tZZ", "value\t0\tZZ", "char\tx\ty\t1\t2\t3", "found\t1", "state\tabc\t", "disconnected\t77\t"] {
         let _ = l.handle(e, 0)
     }
+}
+
+/// The radio comes on and a look is taken; the bike from Peer's Mac, where another app is connected to it.
+priv const HELD: str = "found\t0\t\tSport01-8374\t1826,180A\tAA-0\tconnected"
+
+test "link: connects to the remembered bike although another app is connected to it, going by its name only" {
+    let l = Link { wanted: "Sport01-8374" }
+    assert l.seek(true, 0).is_empty()
+    let _ = l.handle("state\t5\t0", 1000)
+    assert l.seek(true, 1000).view_of() == [Order.Look { id: "" }]
+    // Nothing else advertises, and keyboards are not bikes.
+    assert l.handle("found\t1\t\tKeyboard\t180A,180F\tAA-1\tconnected", 1010).is_empty()
+    assert l.handle(HELD, 1010).view_of() == [Order.Connect { device: 0 }]
+    // Seen again before the answer: it is not asked for twice.
+    assert l.handle(HELD, 1020).is_empty()
+    assert l.devices[1].system && l.devices[1].rssi is .None && l.devices[1].promising() && !l.devices[0].promising()
+    let _ = l.handle("connected\t0", 1100)
+    assert l.wanted_id == "AA-0" && l.joining is .None && l.connected() == .Some(1)
+    assert l.handle("char\t0\t0\t1826\t2AD2\t16", 1100).view_of() == [Order.Notify { value: 0 }]
+}
+
+test "link: looks again every few seconds, so that a bike another app takes later still appears" {
+    let l = Link { wanted: "Sport01-8374" }
+    let _ = l.handle("state\t5\t0", 0)
+    assert l.seek(true, 0).len() == 1 && l.seek(true, 2900).is_empty() && l.seek(true, 3000).len() == 1
+    assert l.handle(HELD, 9000).view_of() == [Order.Connect { device: 0 }]
+    let _ = l.handle("connected\t0", 9000)
+    // Connected and not searching, there is nothing to look for.
+    assert l.seek(false, 60000).is_empty() && l.seek(true, 60000).len() == 1
+}
+
+test "link: goes straight to the identifier, whatever the bike's name and services" {
+    let l = Link { wanted: "Sport01-8374", wanted_id: "AA-0" }
+    let _ = l.handle("state\t5\t0", 0)
+    assert l.seek(false, 0).view_of() == [Order.Look { id: "AA-0" }]
+    // A namesake in the same room is not the bike.
+    assert l.handle("found\t1\t-40\tSport01-8374\t1826\tAA-1\tad", 10).is_empty()
+    assert l.handle("found\t0\t\t\t\tAA-0\tknown", 20).view_of() == [Order.Connect { device: 0 }]
+    // macOS gave the bike a new identifier: after a while the name will do, and the old wish is withdrawn.
+    assert l.handle("found\t1\t-40\tSport01-8374\t1826\tAA-1\tad", 15000).view_of() == [Order.Disconnect { device: 0 }, Order.Connect { device: 1 }]
+    assert l.handle("found\t0\t\t\t\tAA-0\tknown", 15010).is_empty()
+    let _ = l.handle("connected\t1", 15100)
+    assert l.wanted_id == "AA-1"
+}
+
+test "link: a failed attempt is repeated with the next look, not at once" {
+    let l = Link { wanted: "Sport01-8374" }
+    let _ = l.handle("state\t5\t0", 0)
+    let _ = l.seek(true, 0)
+    let _ = l.handle(HELD, 10)
+    assert l.handle("disconnected\t0\tfailed", 20).is_empty()
+    assert l.seek(true, 100).is_empty()
+    assert l.seek(true, 3000).view_of() == [Order.Connect { device: 0 }, Order.Look { id: "" }]
+}
+
+test "link: says when the bike is missing, and no unknown signal strength" {
+    let l = Link { wanted: "Sport01-8374" }
+    let _ = l.handle("state\t5\t0", 1000)
+    assert !l.missing(10999) && l.missing(11000)
+    let _ = l.handle("found\t0\t127\tOther\t\tAA-0\tad", 1000)
+    assert l.devices[0].rssi is .None
+    let _ = l.handle("found\t0\t-61\tOther\t\tAA-0\tad", 1000)
+    let _ = l.handle("found\t0\t\tOther\t\tAA-0\tconnected", 1000)
+    assert l.devices[0].rssi == .Some(-61)
+    let _ = l.handle("state\t3\t1", 12000)
+    assert l.restricted && !l.missing(99000) && l.seek(true, 99000).is_empty()
+}
+
+test "link: choosing and leaving a bike" {
+    let l = Link { wanted: "Old", wanted_id: "AA-9" }
+    let _ = l.handle("state\t5\t0", 0)
+    let _ = l.handle("found\t9\t\tOld\t\tAA-9\tknown", 0)
+    let _ = l.handle(HELD, 0)
+    assert l.join(0, 50).view_of() == [Order.Disconnect { device: 9 }, Order.Connect { device: 0 }]
+    assert l.wanted == "Sport01-8374" && l.wanted_id == "AA-0"
+    let _ = l.handle("connected\t0", 60)
+    assert l.leave(0).view_of() == [Order.Disconnect { device: 0 }] && !l.remembers()
+    assert l.handle("disconnected\t0\t", 70).is_empty() && l.handle(HELD, 80).is_empty()
 }

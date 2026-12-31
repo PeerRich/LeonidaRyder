@@ -4,7 +4,12 @@ namespace ble
 pub struct Device {
     pub id: u32
     pub name: str
-    pub rssi: i64
+    /// The signal in dBm, if the device was heard.
+    pub rssi: Option<i64> = .None
+    /// CoreBluetooth's name for the device, which stays the same on this Mac.
+    pub uuid: str = ""
+    /// Some app on this Mac is connected to it.
+    pub system: bool = false
     /// Advertised service UUIDs, comma separated.
     pub services: str
     pub connected: bool = false
@@ -30,25 +35,40 @@ pub const CAN_INDICATE: u64 = 0x20
 
 /// Something for the radio to do.
 @derive(Eq, Show)
-pub enum Order { Connect { device: u32 }, Disconnect { device: u32 }, Notify { value: u32 }, Quiet { value: u32 }, Read { value: u32 }, Write { value: u32, data: Vec<u8> } }
+pub enum Order { Connect { device: u32 }, Disconnect { device: u32 }, Look { id: str }, Settings { permission: bool }, Notify { value: u32 }, Quiet { value: u32 }, Read { value: u32 }, Write { value: u32, data: Vec<u8> } }
 
 pub struct Link {
     /// CoreBluetooth's state: 3 not allowed, 4 off, 5 on.
     pub radio: i64 = 0
+    /// Not allowed by this Mac's administrator or Screen Time, so the user cannot simply allow it.
+    pub restricted: bool = false
     pub devices: Vec<Device> = []
     pub values: Vec<Characteristic> = []
     /// Newest last.
     pub log: std.VecDeque<str> = std.VecDeque.new<str>()
     pub telemetry: Telemetry = Telemetry {}
-    /// Connects by itself to the bike with this name.
+    /// Connects by itself to the bike with this name and identifier. Settings from before 0.0.6 have only the name.
     pub wanted: str = ""
+    pub wanted_id: str = ""
+    /// The device a connection has been asked for.
+    pub joining: Option<u32> = .None
+    /// Since when the bike has been missing.
+    priv lost_at: u64 = 0
+    priv look_at: u64 = 0
     priv csc: CscState = CscState {}
     priv poll_at: u64 = 0
     priv poll_totals: bool = false
 }
 
-/// A radio nobody has heard from yet, looking for the bike with this name (empty for any).
-pub fn Link.new(wanted: str) -> Link { Link { wanted: wanted.clone() } }
+/// A radio nobody has heard from yet.
+pub fn Link.new() -> Link { Link {} }
+
+/// Services to find connected devices by: those of bikes and sensors, then some that nearly every device has.
+pub const LOOK_FOR: str = "1826,1816,FFF0,180D,1818,180A,180F,1800,1801"
+priv const LOOK_MS: u64 = 3000
+/// How long to wait for the remembered device before another one with the same name will do.
+priv const NAMESAKE_MS: u64 = 15000
+priv const MISSING_MS: u64 = 10000
 
 priv const LOG_MAX: u64 = 400
 
@@ -60,6 +80,71 @@ pub fn Device.promising(d: Device) -> bool {
 }
 
 pub fn Link.connected(l: Link) -> Option<u64> { l.devices.find_index({ d => d.connected }) }
+
+/// Whether there is a bike to connect to without being asked.
+pub fn Link.remembers(l: Link) -> bool { !l.wanted.is_empty() || !l.wanted_id.is_empty() }
+
+/// Whether this is the remembered bike.
+pub fn Link.is_wanted(l: Link, d: Device) -> bool {
+    if !l.wanted_id.is_empty() && d.uuid == l.wanted_id { true } else { l.wanted_id.is_empty() && !l.wanted.is_empty() && d.name == l.wanted }
+}
+
+/// Whether the remembered bike has not answered for a while.
+pub fn Link.missing(l: Link, now_ms: u64) -> bool { l.remembers() && l.radio == 5 && l.connected() is .None && now_ms >= l.lost_at + MISSING_MS }
+
+/// Looks again at once.
+pub fn Link.hurry(mut l: Link) { l.look_at = 0 }
+
+/// Remembers this device and connects to it.
+pub fn Link.join(mut l: Link, id: u32, now_ms: u64) -> Vec<Order> {
+    let orders: Vec<Order> = []
+    if l.devices.find_index({ d => d.id == id }) is .Some(i) {
+        l.wanted = l.devices[i].name.clone()
+        l.wanted_id = l.devices[i].uuid.clone()
+        l.lost_at = now_ms
+        l.ask(id, mut orders)
+    }
+    orders
+}
+
+/// Forgets the bike and lets go of it. Other apps stay connected.
+pub fn Link.leave(mut l: Link, id: u32) -> Vec<Order> {
+    let orders: Vec<Order> = []
+    if l.joining is .Some(j) && j != id { orders.push(.Disconnect { device: j }) }
+    l.wanted = ""
+    l.wanted_id = ""
+    l.joining = .None
+    orders.push(.Disconnect { device: id })
+    orders
+}
+
+priv fn Link.ask(mut l: Link, id: u32, mut orders: Vec<Order>) {
+    if l.joining is .Some(old) && old != id { orders.push(.Disconnect { device: old }) }
+    l.joining = .Some(id)
+    orders.push(.Connect { device: id })
+}
+
+/// What to do now to find devices. A device that is connected to this Mac usually stops advertising, so a search
+/// alone never finds a bike that another app uses.
+pub fn Link.seek(mut l: Link, searching: bool, now_ms: u64) -> Vec<Order> {
+    let orders: Vec<Order> = []
+    let alone = l.remembers() && l.connected() is .None
+    if l.radio != 5 || now_ms < l.look_at || !(searching || alone) { return orders }
+    l.look_at = now_ms + LOOK_MS
+    // An earlier attempt failed: devices are announced only once, so go by the list.
+    if alone && l.joining is .None {
+        for i in 0..l.devices.len() {
+            if l.joining is .None && l.fits(l.devices[i], now_ms) { let id = l.devices[i].id; l.ask(id, mut orders) }
+        }
+    }
+    orders.push(.Look { id: l.wanted_id.clone() })
+    orders
+}
+
+/// Whether to connect to this device by itself: it is the bike, or has the bike's name when that has been gone for long.
+priv fn Link.fits(l: Link, d: Device, now_ms: u64) -> bool {
+    l.is_wanted(d) || (!l.wanted.is_empty() && d.name == l.wanted && now_ms >= l.lost_at + NAMESAKE_MS)
+}
 
 pub fn Link.note(mut l: Link, text: str) {
     l.log.push_back(text.clone())
@@ -77,21 +162,36 @@ pub fn Link.handle(mut l: Link, event: str, now_ms: u64) -> Vec<Order> {
     let orders: Vec<Order> = []
     let f = event.split("\t")
     let kind = f[0].clone()
-    if kind == "state" && f.len() == 2 {
+    if kind == "state" && f.len() == 3 {
         l.radio = std.num.parse_i64(f[1]) ?? 0
+        l.restricted = f[2] == "1"
+        l.joining = .None
+        l.lost_at = now_ms
+        l.hurry()
         if l.radio != 5 { l.devices.clear(); l.values.clear() }
-    } else if kind == "found" && f.len() == 5 {
-        l.found(f, mut orders)
+    } else if kind == "found" && f.len() == 7 {
+        l.found(f, now_ms, mut orders)
     } else if kind == "connected" && f.len() == 2 {
-        l.set_connected(number(f[1]), true)
+        let id = number(f[1])
+        l.set_connected(id, true)
+        if l.joining == .Some(id) { l.joining = .None }
+        if l.devices.find_index({ d => d.id == id }) is .Some(i) {
+            // From now on it is known by its identifier, also if the settings only had its name.
+            if l.fits(l.devices[i], now_ms) && !l.devices[i].uuid.is_empty() { l.wanted_id = l.devices[i].uuid.clone() }
+        }
     } else if kind == "disconnected" && f.len() == 3 {
         let id = number(f[1])
+        let was = l.devices.find_index({ d => d.id == id && d.connected }) is .Some(_)
         l.set_connected(id, false)
+        if l.joining == .Some(id) { l.joining = .None }
         l.values.retain { v => v.device != id }
         l.telemetry = Telemetry {}
         l.csc = CscState {}
         // An unplanned loss: wait for the bike to come back.
-        if !l.wanted.is_empty() && l.device_name(id) == l.wanted { orders.push(.Connect { device: id }) }
+        // An attempt that failed is repeated by `seek`, not at once.
+        if was && l.devices.find_index({ d => d.id == id }) is .Some(i) {
+            if l.is_wanted(l.devices[i]) { l.lost_at = now_ms; l.ask(id, mut orders) }
+        }
     } else if kind == "char" && f.len() == 6 {
         let c = Characteristic { id: number(f[2]), device: number(f[1]), service: f[3].clone(), uuid: f[4].clone(), properties: std.num.parse_u64(f[5]) ?? 0 }
         l.note("${c.service}/${c.uuid} found")
@@ -114,15 +214,29 @@ priv fn Link.device_name(l: Link, id: u32) -> str {
     if l.devices.find_index({ d => d.id == id }) is .Some(i) { l.devices[i].name.clone() } else { "" }
 }
 
-priv fn Link.found(mut l: Link, f: Vec<str>, mut orders: Vec<Order>) {
+priv fn Link.found(mut l: Link, f: Vec<str>, now_ms: u64, mut orders: Vec<Order>) {
     let id = number(f[1])
-    let d = Device { id, name: f[3].clone(), rssi: std.num.parse_i64(f[2]) ?? 0, services: f[4].clone() }
-    if !l.wanted.is_empty() && d.name == l.wanted && l.connected() is .None { orders.push(.Connect { device: id }) }
-    if l.devices.find_index({ x => x.id == id }) is .Some(i) {
-        l.devices[i].rssi = d.rssi
-        if !d.name.is_empty() { l.devices[i].name = d.name }
-        if !d.services.is_empty() { l.devices[i].services = d.services }
-    } else { l.devices.push(d) }
+    // CoreBluetooth says 127 when it does not know.
+    let dbm = std.num.parse_i64(f[2]) ?? 127
+    let rssi: Option<i64> = if dbm < 100 { .Some(dbm) } else { .None }
+    let at = l.devices.find_index({ x => x.id == id }) ?? l.devices.len()
+    if at == l.devices.len() { l.devices.push(Device { id, name: "", services: "" }) }
+    if rssi is .Some(_) { l.devices[at].rssi = rssi }
+    if !f[3].is_empty() { l.devices[at].name = f[3].clone() }
+    for u in f[4].split(",") {
+        let all = l.devices[at].services.clone()
+        if !u.is_empty() && !all.contains(u) { l.devices[at].services = if all.is_empty() { u.clone() } else { "$all,$u" } }
+    }
+    l.devices[at].uuid = f[5].clone()
+    l.devices[at].system = f[6] == "connected"
+    if l.connected() is .Some(_) || !l.fits(l.devices[at], now_ms) { return }
+    // A namesake may take the place of the remembered device that does not answer, but not the other way round.
+    let free = if l.joining is .Some(j) { j != id && !l.is_wanted(l.devices[at]) && l.waits_for_wanted(j) } else { true }
+    if free { l.ask(id, mut orders) }
+}
+
+priv fn Link.waits_for_wanted(l: Link, id: u32) -> bool {
+    if l.devices.find_index({ d => d.id == id }) is .Some(i) { l.is_wanted(l.devices[i]) } else { false }
 }
 
 priv fn Link.set_connected(mut l: Link, id: u32, on: bool) {

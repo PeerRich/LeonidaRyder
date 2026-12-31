@@ -60,7 +60,7 @@ Then click **Start Ryde**. From now on the app connects by itself when it opens;
 
 1. Close FitShow and any other bike app, also on your phone. Most bikes talk to one app at a time.
 2. Pedal a little to wake the bike.
-3. Open **Bike**, click **Search**, then **Connect**. The app remembers the bike and reconnects to it.
+3. Open **Bike**, click **Search**, then **Connect**. The app remembers the bike and reconnects to it, also while another app on this Mac is connected to it.
 
 These Bluetooth services are supported:
 
@@ -72,6 +72,18 @@ These Bluetooth services are supported:
 | Heart Rate | `0x180D` | Heart rate |
 
 FitShow bikes answer only when asked, so the app sends two read-only questions in turn. It never sends control commands to the bike.
+
+**If the bike is not found**, the Bike page says why:
+
+- **Not allowed:** turn on LeonidaRyder in **System Settings > Privacy & Security > Bluetooth** and open the app again. macOS can ask again after an update.
+- **Turned off:** turn on Bluetooth in System Settings.
+- **Can't be found:** pedal a little to wake the bike up, and disconnect it from phones and tablets.
+
+The app writes its Bluetooth steps to this Mac's log, without names of devices or your ryde data:
+
+```sh
+log show --last 1h --predicate 'subsystem == "com.peerrich.LeonidaRyder"'
+```
 
 If the numbers stay at zero, open **Bluetooth debug**. It lists all devices, their services and characteristics, and the raw bytes as they arrive. You can read a value or listen to it there.
 
@@ -158,7 +170,7 @@ The app can notice when your character gets off the bike or into a car, and chan
 | On foot | Walks, runs and sprints: left stick and L3 | Turns the camera, or steps sideways if you prefer |
 | In a car | R2 | Steers |
 
-**Teach it your game.** While you ryde, press **1** when you are on the bike, **2** on foot and **3** in a car, or click the buttons over the game. Each time it learns from 5 pictures. Do that a few times: by day and night, in different places, and on foot next to a parked bike or car. Until it knows two of them, it goes by the Triangle button alone.
+**Teach it your game.** While you ryde, press **1** when you are on the bike, **2** on foot and **3** in a car, or click the buttons over the game. Each time it learns from 5 pictures. Do that a few times: by day and night, in different places, and on foot next to a parked bike or car. Until it knows two of them, it goes by the Triangle button alone, and the display says so. Triangle then gets off a bike you have been pedalling, and back on. If that goes wrong, press **Y** and choose by hand.
 
 - The display over the game shows where it thinks you are, and how sure it is.
 - **Y** switches between automatic, bike, on foot and car. The same choice is on the page.
@@ -317,9 +329,10 @@ scripts/check-signin.sh
 scripts/check-hands.sh
 scripts/check-voice.sh
 scripts/check-scene.sh
+scripts/check-bluetooth.sh
 ```
 
-`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address. `check-hands.sh` runs the hand detection, on pictures if you name some. `check-voice.sh` lets the Mac speak some commands and checks that it understands them. `check-scene.sh` measures what looking at a game picture costs.
+`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address. `check-hands.sh` runs the hand detection, on pictures if you name some. `check-voice.sh` lets the Mac speak some commands and checks that it understands them. `check-scene.sh` measures what looking at a game picture costs. `check-bluetooth.sh` finds a stand-in bike that another app is connected to.
 
 ## Licence
 

@@ -90,7 +90,8 @@ priv fn ryde_page(mut v: ui.View<Msg>, s: App, w: f32) {
         } else {
             panel(mut v, "real", "Your bike", fixed(side)) { mut v =>
                 if s.link.connected() is .Some(i) { body(mut v, "name", s.link.devices[i].name) } else {
-                    body(mut v, "none", "No bike connected.")
+                    let trouble = bike_trouble(s)
+                    body(mut v, "none", if !trouble.is_empty() { trouble } else if s.link.remembers() { "Looking for ${s.link.wanted}." } else { "No bike connected." })
                     button(mut v, "find", "Find a bike", .Plain, .Go { page: .Bike })
                 }
                 body(mut v, "lean", if s.ryde.lean.tracking() { "Lean ${shown(s.ryde.lean.degrees(), 0)}°" } else { "Steering is centred: nobody in view of the webcam." })
@@ -119,14 +120,37 @@ priv fn ryde_page(mut v: ui.View<Msg>, s: App, w: f32) {
 
 priv fn radio_text(s: App) -> str {
     if s.link.radio == 0 && s.scanning { return "Allow Bluetooth when macOS asks." }
-    match s.link.radio { 0 => "Bluetooth is off for this app until you search.", 2 => "This Mac has no Bluetooth LE.", 3 => "Allow Bluetooth for LeonidaRyder in System Settings, Privacy & Security.", 4 => "Bluetooth is turned off.", 5 => "", _ => "Bluetooth is starting." }
+    match s.link.radio { 0 => "Bluetooth is off for this app until you search.", 2 => "This Mac has no Bluetooth LE.", 3 => if s.link.restricted { "This Mac's administrator or Screen Time does not let LeonidaRyder use Bluetooth." } else { "LeonidaRyder is not allowed to use Bluetooth. Turn it on in System Settings > Privacy & Security > Bluetooth, then open the app again." }, 4 => "Bluetooth is turned off. Turn it on in System Settings > Bluetooth.", 5 => "", _ => "Bluetooth is starting." }
 }
 
-priv fn device_row(mut v: ui.View<Msg>, d: ble.Device) {
+/// What keeps the remembered bike from being connected, in words. Empty when all is well.
+priv fn bike_trouble(s: App) -> str {
+    let radio = radio_text(s)
+    if !radio.is_empty() { return radio }
+    if !s.link.missing(s.now_ms) { return "" }
+    let name = if s.link.wanted.is_empty() { "Your bike" } else { s.link.wanted }
+    "$name can't be found. Check that it is switched on and pedal a little to wake it up. If it is connected to a phone or tablet, disconnect it there. LeonidaRyder keeps looking."
+}
+
+/// The problem, and the way to System Settings if that is where to solve it.
+priv fn trouble_line(mut v: ui.View<Msg>, s: App) {
+    let text = bike_trouble(s)
+    if text.is_empty() { return }
+    body(mut v, "radio", text)
+    if s.link.radio == 3 || s.link.radio == 4 { button(mut v, "settings", "Open System Settings", .Main, .BluetoothSettings) }
+}
+
+/// How near the device is, or how else it was found.
+priv fn device_text(l: ble.Link, d: ble.Device) -> str {
+    let how = if d.connected { "Connected" } else if l.joining == .Some(d.id) { "Connecting" } else if d.system { "In use by this Mac" } else if d.rssi is .Some(x) { "$x dBm" } else { "Remembered" }
+    if d.services.is_empty() { how } else { "$how  ${d.services}" }
+}
+
+priv fn device_row(mut v: ui.View<Msg>, l: ble.Link, d: ble.Device) {
     v.row_ix(d.id.to_u64(), ui.Box { gap: 12.0, align: .Center }) { mut v =>
         v.col("what", ui.Box { gap: 2.0 }) { mut v =>
             body(mut v, "name", if d.name.is_empty() { "Unnamed device" } else { d.name })
-            soft(mut v, "about", "${d.rssi} dBm  ${d.services}")
+            soft(mut v, "about", device_text(l, d))
         }
         if d.connected { button(mut v, "leave", "Disconnect", .Plain, .Leave { device: d.id }) } else { button(mut v, "join", "Connect", if d.promising() { .Main } else { .Plain }, .Connect { device: d.id }) }
     }
@@ -134,7 +158,7 @@ priv fn device_row(mut v: ui.View<Msg>, d: ble.Device) {
 
 priv fn devices(mut v: ui.View<Msg>, s: App, all: bool) {
     let any = false
-    for d in s.link.devices { if all || d.connected || d.promising() { any = true; device_row(mut v, d) } }
+    for d in s.link.devices { if all || d.connected || d.promising() || s.link.is_wanted(d) { any = true; device_row(mut v, s.link, d) } }
     if !any { soft(mut v, "none", if s.scanning { "Searching. Pedal a little to wake the bike up." } else { "Nothing found yet." }) }
 }
 
@@ -146,10 +170,9 @@ priv fn bike_page(mut v: ui.View<Msg>, s: App) {
         v.spacer("gap", .Fill, fixed(1.0))
         scan_button(mut v, s)
     }
-    let radio = radio_text(s)
-    if !radio.is_empty() { soft(mut v, "radio", radio) }
+    trouble_line(mut v, s)
     panel(mut v, "found", "Bikes and sensors", .Fill) { mut v => devices(mut v, s, false) }
-    soft(mut v, "hint", "Close FitShow and other bike apps first: most bikes talk to one app at a time.")
+    soft(mut v, "hint", "Disconnect the bike from phones and tablets first: most bikes talk to one device at a time. Other apps on this Mac can stay connected.")
     stats(mut v, s)
 }
 
