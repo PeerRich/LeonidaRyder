@@ -7,6 +7,7 @@ priv const RAISED: u32 = 0x34366b
 priv const EDGE: u32 = 0x4a4d92
 priv const CREAM: u32 = 0xf5e9e0
 priv const SOFT: u32 = 0xb4b7ea
+priv const MUTED: u32 = 0x8286c2
 priv const PINK: u32 = 0xf0507a
 priv const PINK_LIGHT: u32 = 0xff8fab
 priv const MINT: u32 = 0x7fe0b0
@@ -109,7 +110,9 @@ priv fn entry(mut v: ui.View<Msg>, key: str, label: str, example: str, value: st
         soft(mut v, "label", label)
         let id = v.scope_id().child("field")
         let st = v.style(ui.Style {
-            pad: ui.Insets.xy(10.0, 7.0), radius: 8.0, focus_for: id, bg: .Some(ink(NIGHT)), color: .Some(ink(CREAM))
+            pad: ui.Insets.xy(10.0, 7.0), radius: 8.0, focus_for: id, bg: .Some(ink(NIGHT))
+            // The example is dimmer than something typed.
+            color: .Some(ink(if value.is_empty() { MUTED } else { CREAM }))
             border_w: 1.0, border: .Some(ink(EDGE)), caret_ink: .Some(ink(PINK)), font: font(13.0, ui.FACE_REGULAR)
         })
         v.field("field", example, value, ui.FieldSpec { style: st }, make)

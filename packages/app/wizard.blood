@@ -63,7 +63,7 @@ pub fn friendly(cause: rp.Cause, text: str) -> Trouble {
         .Resting => Trouble { title: "Your PS5 is asleep", help: "Press the PS button on its controller. Once the PS5 is paired, Start Ryde can wake it for you." }
         .RemotePlayOff => Trouble { title: "Remote Play is turned off", help: "On the PS5, open Settings > System > Remote Play and turn on Enable Remote Play." }
         .NotWaiting => Trouble { title: "Your PS5 isn't showing a PIN", help: "On the PS5, open Settings > System > Remote Play. Turn on Enable Remote Play, then choose Link Device and leave the PIN on the screen." }
-        .PinRefused => Trouble { title: "PIN expired, get a new one", help: "PINs only last a few minutes. On the PS5, go back, choose Link Device again and type the new number." }
+        .PinRefused => Trouble { title: "PIN expired, get a new one", help: "It was mistyped or is more than a few minutes old. On the PS5, go back, choose Link Device again and type the new number." }
         .AccountUnknown => Trouble { title: "This PS5 doesn't know your account", help: "Sign in with the same PlayStation account that is signed in on the PS5." }
         .InUse => Trouble { title: "Someone is already using Remote Play", help: "Close Remote Play on the other phone, tablet or computer, then try again." }
         .Version => Trouble { title: "Your PS5 needs an update", help: "On the PS5, open Settings > System > System Software and install the update. Then look for a newer LeonidaRyder too." }
