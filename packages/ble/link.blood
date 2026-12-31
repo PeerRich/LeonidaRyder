@@ -1,0 +1,168 @@
+/// Follows the Bluetooth events: which devices and characteristics there are, and what the bike says.
+namespace ble
+
+pub struct Device {
+    pub id: u32
+    pub name: str
+    pub rssi: i64
+    /// Advertised service UUIDs, comma separated.
+    pub services: str
+    pub connected: bool = false
+}
+
+pub struct Characteristic {
+    pub id: u32
+    pub device: u32
+    pub service: str
+    pub uuid: str
+    /// CoreBluetooth's property bits.
+    pub properties: u64
+    pub notifying: bool = false
+    pub last: str = ""
+    pub count: u64 = 0
+}
+
+pub const CAN_READ: u64 = 0x02
+pub const CAN_WRITE_FAST: u64 = 0x04
+pub const CAN_WRITE: u64 = 0x08
+pub const CAN_NOTIFY: u64 = 0x10
+pub const CAN_INDICATE: u64 = 0x20
+
+/// Something for the radio to do.
+@derive(Eq, Show)
+pub enum Order { Connect { device: u32 }, Notify { value: u32 }, Write { value: u32, data: Vec<u8> } }
+
+pub struct Link {
+    /// CoreBluetooth's state: 3 not allowed, 4 off, 5 on.
+    pub radio: i64 = 0
+    pub devices: Vec<Device> = []
+    pub values: Vec<Characteristic> = []
+    /// Newest last.
+    pub log: std.VecDeque<str> = std.VecDeque.new<str>()
+    pub telemetry: Telemetry = Telemetry {}
+    /// Connects by itself to the bike with this name.
+    pub wanted: str = ""
+    priv csc: CscState = CscState {}
+    priv poll_at: u64 = 0
+    priv poll_totals: bool = false
+}
+
+priv const LOG_MAX: u64 = 400
+
+/// Whether a device looks like a bike, a cadence sensor or a heart-rate strap.
+pub fn Device.promising(d: Device) -> bool {
+    if d.services.contains("1826") || d.services.contains("1816") || d.services.contains("FFF0") || d.services.contains("180D") { return true }
+    let name = std.text.ascii_lower_str(d.name)
+    name.starts_with("fs-") || name.contains("fitshow") || name.contains("dh") || name.contains("bike")
+}
+
+pub fn Link.connected(l: Link) -> Option<u64> { l.devices.find_index({ d => d.connected }) }
+
+pub fn Link.note(mut l: Link, text: str) {
+    l.log.push_back(text.clone())
+    if l.log.len() > LOG_MAX { let _ = l.log.pop_front() }
+}
+
+priv fn number(text: str) -> u32 { (std.num.parse_u64(text) ?? 0xFFFFFFFF).to_u32() }
+
+priv fn Link.short_name(l: Link, id: u32) -> str {
+    if l.values.find_index({ v => v.id == id }) is .Some(i) { l.values[i].uuid.clone() } else { "?" }
+}
+
+/// Takes one event and answers with what to do about it.
+pub fn Link.handle(mut l: Link, event: str, now_ms: u64) -> Vec<Order> {
+    let orders: Vec<Order> = []
+    let f = event.split("\t")
+    let kind = f[0].clone()
+    if kind == "state" && f.len() == 2 {
+        l.radio = std.num.parse_i64(f[1]) ?? 0
+        if l.radio != 5 { l.devices.clear(); l.values.clear() }
+    } else if kind == "found" && f.len() == 5 {
+        l.found(f, mut orders)
+    } else if kind == "connected" && f.len() == 2 {
+        l.set_connected(number(f[1]), true)
+    } else if kind == "disconnected" && f.len() == 3 {
+        let id = number(f[1])
+        l.set_connected(id, false)
+        l.values.retain { v => v.device != id }
+        l.telemetry = Telemetry {}
+        l.csc = CscState {}
+        // An unplanned loss: wait for the bike to come back.
+        if !l.wanted.is_empty() && l.device_name(id) == l.wanted { orders.push(.Connect { device: id }) }
+    } else if kind == "char" && f.len() == 6 {
+        let c = Characteristic { id: number(f[2]), device: number(f[1]), service: f[3].clone(), uuid: f[4].clone(), properties: std.num.parse_u64(f[5]) ?? 0 }
+        l.note("${c.service}/${c.uuid} found")
+        // Some FitShow bikes only talk once their FTMS value is subscribed too, so take all of these.
+        if ["2AD2", "2A5B", "2A37", "FFF1"].find_index({ u => u == c.uuid }) is .Some(_) { orders.push(.Notify { value: c.id }) }
+        l.values.retain { v => v.id != c.id }
+        l.values.push(c)
+    } else if kind == "notify" && f.len() == 4 {
+        let id = number(f[1])
+        let on = f[2] == "1"
+        for v in mut l.values { if v.id == id { v.notifying = on } }
+        l.note("${l.short_name(id)} notifications ${if on { "on" } else { "off ${f[3]}" }}")
+    } else if kind == "value" && f.len() == 3 {
+        l.received(number(f[1]), f[2], now_ms)
+    }
+    orders
+}
+
+priv fn Link.device_name(l: Link, id: u32) -> str {
+    if l.devices.find_index({ d => d.id == id }) is .Some(i) { l.devices[i].name.clone() } else { "" }
+}
+
+priv fn Link.found(mut l: Link, f: Vec<str>, mut orders: Vec<Order>) {
+    let id = number(f[1])
+    let d = Device { id, name: f[3].clone(), rssi: std.num.parse_i64(f[2]) ?? 0, services: f[4].clone() }
+    if !l.wanted.is_empty() && d.name == l.wanted && l.connected() is .None { orders.push(.Connect { device: id }) }
+    if l.devices.find_index({ x => x.id == id }) is .Some(i) {
+        l.devices[i].rssi = d.rssi
+        if !d.name.is_empty() { l.devices[i].name = d.name }
+        if !d.services.is_empty() { l.devices[i].services = d.services }
+    } else { l.devices.push(d) }
+}
+
+priv fn Link.set_connected(mut l: Link, id: u32, on: bool) {
+    for d in mut l.devices { if d.id == id { d.connected = on } }
+    l.note("${l.device_name(id)} ${if on { "connected" } else { "disconnected" }}")
+}
+
+priv fn Link.received(mut l: Link, id: u32, hex: str, now_ms: u64) {
+    let uuid = l.short_name(id)
+    for v in mut l.values {
+        if v.id == id {
+            v.last = hex.clone()
+            v.count += 1
+        }
+    }
+    l.note("$uuid  $hex")
+    let raw = std.bytes.Bytes.new()
+    let _ = raw.push_hex_decoded(hex) catch { _ => return }
+    if l.parse(uuid, raw, now_ms) is .Some(s) { l.telemetry.apply(s, now_ms) }
+}
+
+priv fn Link.parse(mut l: Link, uuid: str, d: [u8], now_ms: u64) -> Option<Sample> {
+    if uuid == "2AD2" { return parse_indoor_bike(d) }
+    if uuid == "2A5B" { return l.csc.parse(d, now_ms) }
+    if uuid == "2A37" { return parse_heart_rate(d).map { move bpm => Sample { heart_bpm: .Some(bpm) } } }
+    if uuid == "FFF1" {
+        match parse_fitshow(d)? {
+            .Status { sample, .. } => { return .Some(sample) }
+            .Totals { sample } => { return .Some(sample) }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// FitShow bikes answer only when asked. These two questions change nothing on the bike.
+pub fn Link.poll(mut l: Link, now_ms: u64) -> Option<Order> {
+    if now_ms < l.poll_at || l.values.find_index({ v => v.uuid == "FFF1" && v.notifying }) is .None { return .None }
+    if l.values.find_index({ v => v.uuid == "FFF2" }) is .Some(i) {
+        l.poll_at = now_ms + 500
+        l.poll_totals = !l.poll_totals
+        let data = if l.poll_totals { FITSHOW_POLL_STATUS.to_vec() } else { FITSHOW_POLL_TOTALS.to_vec() }
+        return .Some(.Write { value: l.values[i].id, data })
+    }
+    .None
+}

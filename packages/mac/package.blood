@@ -1,0 +1,12 @@
+/// The macOS frameworks that Blood has no package for, each behind a small Objective-C file.
+Package {
+    name: "mac"
+    ffi: Ffi {
+        symbols: ["lr_*"]
+        macos: Link {
+            c_sources: ["shim/video.m", "shim/audio.m", "shim/bluetooth.m", "shim/camera.m", "shim/input.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AVFoundation", "CoreBluetooth", "CoreMedia", "CoreVideo", "Foundation", "GameController", "VideoToolbox", "Vision"]
+        }
+    }
+}

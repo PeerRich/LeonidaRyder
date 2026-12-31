@@ -1,0 +1,76 @@
+namespace mac
+
+/// VideoToolbox decoding. `take` lends one retained BGRA pixel buffer, which `release` gives back.
+pub shareable extern service Video {
+    fn feed(data: [u8], header: bool, hevc: bool) -> bool = "lr_video_feed"
+    fn take() -> u64 = "lr_video_take"
+    fn release(picture: u64) = "lr_video_release"
+    fn frames() -> u32 = "lr_video_frames"
+    fn close() = "lr_video_close"
+}
+
+/// Opus decoding and playback.
+pub shareable extern service Audio {
+    fn play(packet: [u8], rate: u32, channels: u32, frame_size: u32) -> bool = "lr_audio_play"
+    fn close() = "lr_audio_close"
+}
+
+/// CoreBluetooth. Events come as tab-separated text; see `ble.Link`.
+pub extern service Bluetooth {
+    fn scan(on: bool) = "lr_ble_scan"
+    fn connect(device: u32, on: bool) = "lr_ble_connect"
+    fn notify(value: u32, on: bool) = "lr_ble_notify"
+    fn read(value: u32) = "lr_ble_read"
+    fn write(value: u32, data: [u8]) = "lr_ble_write"
+    /// Copies the next event into `out`; 0 when there is none.
+    fn next(mut out: [u8]) -> u64 = "lr_ble_next"
+}
+
+pub const CAMERA_OFF: i32 = 0
+pub const CAMERA_ASKING: i32 = 1
+pub const CAMERA_DENIED: i32 = 2
+pub const CAMERA_MISSING: i32 = 3
+pub const CAMERA_ON: i32 = 4
+
+/// What Vision saw in the newest picture: x, y (0 to 1, upwards) and confidence of each point.
+@repr(C)
+@derive(Copy)
+pub struct Landmarks {
+    pub number: u64 = 0
+    pub left_shoulder: [f64; 3] = [0.0, 0.0, 0.0]
+    pub right_shoulder: [f64; 3] = [0.0, 0.0, 0.0]
+    pub head: [f64; 3] = [0.0, 0.0, 0.0]
+    pub eye_a: [f64; 3] = [0.0, 0.0, 0.0]
+    pub eye_b: [f64; 3] = [0.0, 0.0, 0.0]
+    pub aspect: f64 = 0.0
+}
+
+/// Webcam and Vision.
+pub extern service Camera {
+    fn run(on: bool) = "lr_cam_run"
+    fn state() -> i32 = "lr_cam_state"
+    fn landmarks(mut out: Landmarks) = "lr_cam_pose"
+    /// Like `Video.take`, for the preview.
+    fn take() -> u64 = "lr_cam_take"
+}
+
+/// A real controller. Sticks point up and right, from -1 to 1.
+@repr(C)
+@derive(Copy)
+pub struct Gamepad {
+    pub buttons: u32 = 0
+    pub l2: f32 = 0.0
+    pub r2: f32 = 0.0
+    pub left_x: f32 = 0.0
+    pub left_y: f32 = 0.0
+    pub right_x: f32 = 0.0
+    pub right_y: f32 = 0.0
+}
+
+/// GameController, and keeping the display on.
+pub extern service Input {
+    fn gamepad(mut out: Gamepad) -> bool = "lr_pad_read"
+    /// Whether a key is held, by USB HID code.
+    fn key(code: u32) -> bool = "lr_key_held"
+    fn keep_awake(on: bool) = "lr_keep_awake"
+}

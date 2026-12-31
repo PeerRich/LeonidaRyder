@@ -1,0 +1,50 @@
+namespace ble
+
+fn bike() -> Link {
+    let l = Link {}
+    let _ = l.handle("state\t5", 0)
+    let _ = l.handle("found\t0\t-60\tFS-1A2B\t1826,FFF0", 0)
+    let _ = l.handle("connected\t0", 0)
+    l
+}
+
+test "link: subscribes to what a bike offers and reads it" {
+    let l = bike()
+    assert l.devices[0].promising() && l.connected() == .Some(0)
+    assert l.handle("char\t0\t0\t1826\t2AD2\t16", 0).view_of() == [Order.Notify { value: 0 }]
+    assert l.handle("char\t0\t1\t1826\t2AD9\t40", 0).is_empty()
+    // Speed 25.00 km/h, cadence 80.0 rpm (flag bit 2)
+    let _ = l.handle("value\t0\t0400C409A000", 100)
+    assert l.telemetry.speed(100) == 25.0 && l.telemetry.cadence(100) == 80.0
+    assert l.values[0].count == 1 && l.values[0].last == "0400C409A000"
+    let _ = l.handle("disconnected\t0\t", 200)
+    assert l.values.is_empty() && l.telemetry.speed(200) == 0.0 && l.connected() is .None
+}
+
+test "link: reconnects only to the chosen bike" {
+    let l = bike()
+    assert l.handle("disconnected\t0\tlost", 0).is_empty()
+    l.wanted = "FS-1A2B"
+    assert l.handle("found\t0\t-70\tFS-1A2B\t", 0).view_of() == [Order.Connect { device: 0 }]
+    assert l.handle("found\t1\t-70\tOther\t", 0).is_empty()
+    assert l.handle("disconnected\t0\tlost", 0).view_of() == [Order.Connect { device: 0 }]
+    assert l.devices.len() == 2 && l.devices[0].services == "1826,FFF0"
+}
+
+test "link: polls FitShow only once it listens, alternating two harmless questions" {
+    let l = bike()
+    let _ = l.handle("char\t0\t0\tFFF0\tFFF1\t16", 0)
+    let _ = l.handle("char\t0\t1\tFFF0\tFFF2\t12", 0)
+    assert l.poll(1000) is .None
+    let _ = l.handle("notify\t0\t1\t", 0)
+    assert l.poll(1000) == .Some(Order.Write { value: 1, data: FITSHOW_POLL_STATUS.to_vec() })
+    assert l.poll(1100) is .None
+    assert l.poll(1500) == .Some(Order.Write { value: 1, data: FITSHOW_POLL_TOTALS.to_vec() })
+}
+
+test "link: odd events are ignored" {
+    let l = bike()
+    for e in ["", "value", "value\t9\tZZ", "value\t0\tZZ", "char\tx\ty\t1\t2\t3", "found\t1", "state\tabc", "disconnected\t77\t"] {
+        let _ = l.handle(e, 0)
+    }
+}
