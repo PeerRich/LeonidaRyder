@@ -34,8 +34,8 @@ pub struct VoiceConfig {
 
 /// What a command can press, in the order of the settings.
 pub const VOICE_BUTTONS: [(u32, str); 18] = [
-    (pad.CROSS, "Cross"), (pad.CIRCLE, "Circle"), (pad.SQUARE, "Square"), (pad.TRIANGLE, "Triangle"), (pad.UP, "Up"), (pad.DOWN, "Down"), (pad.LEFT, "Left"), (pad.RIGHT, "Right")
-    (USE_L2, "L2"), (pad.L1, "L1"), (pad.L3, "L3"), (USE_R2, "R2"), (pad.R1, "R1"), (pad.R3, "R3"), (pad.TOUCHPAD, "Touchpad"), (pad.OPTIONS, "Options"), (pad.CREATE, "Create"), (pad.PS, "PS")
+    (USE_L2, "L2"), (pad.CROSS, "Cross"), (pad.CIRCLE, "Circle"), (pad.SQUARE, "Square"), (pad.TRIANGLE, "Triangle"), (pad.UP, "Up"), (pad.DOWN, "Down"), (pad.LEFT, "Left"), (pad.RIGHT, "Right")
+    (pad.L1, "L1"), (pad.L3, "L3"), (USE_R2, "R2"), (pad.R1, "R1"), (pad.R3, "R3"), (pad.TOUCHPAD, "Touchpad"), (pad.OPTIONS, "Options"), (pad.CREATE, "Create"), (pad.PS, "PS")
 ]
 
 /// Best guesses for GTA 6's Default control scheme, put together from players' guides. Everyone can edit them in the app.

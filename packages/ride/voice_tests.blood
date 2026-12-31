@@ -138,3 +138,23 @@ test "voice: holds, bursts and combinations" {
     assert s.l2 == 255 && s.buttons == pad.UP
     assert v.step(c, 200.0).buttons == pad.UP | pad.R1
 }
+
+/// What the Mac's speech model wrote down, step by step, when phrases were spoken to it.
+test "voice: real transcripts" {
+    for r in [
+        ("Fuck|Fuck off", "Kick while ryding"), ("Pick|Pick up", "Pick up the bike"), ("Bun|Bunny|Bunny hop", "Bunny hop")
+        ("Get|Get off", "Get off the bike"), ("Go|Go go|Go go go go|Go go go", "Sprint"), ("Fast|Fast faster", "Sprint"), ("Slow|Slow down", "Brake")
+        ("Gone|Gun away", "Put the gun away"), ("Crowd|Crouch", "Crouch"), ("Self|Selfie", "Take a screenshot"), ("Menü", "Pause")
+    ] {
+        let v = Voice {}
+        let steps = r.0.split("|")
+        assert say(mut v, VoiceConfig {}, steps) == r.1
+    }
+    // Ordinary talk triggers nothing.
+    let talk = words_of("So yesterday I was cycling along the beach and the weather was really nice we talked about the new house and what to cook for dinner tonight I think the traffic is getting worse every year and nobody really does anything about it anyway I told him that the meeting starts at nine")
+    let steps: Vec<str> = []
+    let so_far = ""
+    for w in talk { so_far = "$so_far $w"; steps.push(so_far.clone()) }
+    let v = Voice {}
+    assert say(mut v, VoiceConfig {}, steps) == ""
+}

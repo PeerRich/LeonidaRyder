@@ -18,7 +18,7 @@ You need a Mac with Apple silicon. For real use you also need a PS5, a Bluetooth
 2. Move `LeonidaRyder.app` to Applications and open it.
 3. The app is ad-hoc signed and not notarized, so macOS blocks it the first time. Go to **System Settings > Privacy & Security**, find the message about LeonidaRyder and click **Open Anyway**.
 
-macOS asks for access to Bluetooth, the camera and the local network when the app first uses each one.
+macOS asks for access to Bluetooth, the camera, the microphone, speech recognition and the local network when the app first uses each one.
 
 ### Build
 
@@ -112,6 +112,42 @@ By default it presses **R1** for 0.6 seconds. GTA 6's own help page, *Taunting W
 
 Hold your hand upright, about shoulder height, with the back of it to the camera. A hand very close to the camera or far away is often missed. Leaning keeps working meanwhile.
 
+## Voice controls
+
+![The Voice controls page, with one command being edited](docs/screenshots/v004-voice.png)
+
+Say "fuck off" and your character kicks. Say "pick up" and the bike is back on its wheels. Open **Voice controls**, turn on **Listen for commands** and allow the microphone and speech recognition when macOS asks. It is off at first.
+
+The Mac's own speech model does the listening. It works offline, and no sound leaves your Mac. It needs the model for your language: if the page says it is missing, turn on **Dictation** under **System Settings > Keyboard** and add the language there. The app listens in English or German, one at a time.
+
+| Say | Or, in German | Your character | Button |
+| --- | --- | --- | --- |
+| fuck off, piss off | verpiss dich, hau ab | Kicks while ryding | Square |
+| pick up | aufheben, heb auf | Picks up the bike | Triangle |
+| bunny hop, hop, jump | hüpfen, spring | Hops | Circle |
+| get off | absteigen, steig ab | Gets off the bike | Triangle, held 0.6 s |
+| sprint, go go go, faster | schneller | Sprints | Cross, tapped quickly for 3 s |
+| stop, brake, slow down | bremsen, stopp | Brakes | L2, held 1.5 s |
+| horn, ring ring, honk | hupe, klingel | Rings the bell | L3 |
+| look back, behind me | schau zurück, hinter mir | Looks behind | R3, held 1.5 s |
+| flip off, middle finger | mittelfinger, stinkefinger | Gives the middle finger | R1, held 0.6 s |
+| wave, hey, hello | hallo, winken | Greets somebody | L2 + Cross, held 0.6 s |
+| holster, gun away | waffe weg | Puts the gun away | L1 |
+| duck, crouch, duck down | ducken | Crouches, on foot | Circle |
+| map, open map | karte | Opens the map | Touchpad |
+| phone, my phone | telefon | Takes out the phone | Up |
+| photo, selfie, screenshot | foto | The PS5 takes a screenshot | Create, held 1 s |
+| pause, menu | menü | Pauses | Options |
+
+The buttons are best guesses for GTA 6's Default control scheme, from [this bicycle table](https://gtabest.com/gta-6/controls/bicycle) and [this list](https://gtaplaybook.com/gta6/answers/controls/). Some share a button because the game decides by the situation: Triangle picks up a bike when you stand next to it and gets off when you sit on it, and Circle hops on a bike and crouches on foot. "Flip off" needs the gun put away, so say "holster" first.
+
+**Make your own.** Click **Add a command**, type what you want to say, with commas between alternatives, and choose one or more buttons. They can be tapped, held or tapped quickly. **Test** presses them right away. You can edit, switch off or delete every command, and **Reset to defaults** brings the list above back.
+
+- Two or three words are understood more reliably than a single short one: "duck down" rather than "duck".
+- Small mistakes are forgiven, and one command counts once. The same command counts again after 1.2 seconds, which you can change.
+- Wear headphones. Over speakers, people in the game can say your commands too.
+- Voice adds to the bike, the lean, the keyboard and a controller. The last command shows on top of the game for a moment.
+
 ## GTA 6 controls and tuning
 
 ![The Tuning page](docs/screenshots/tuning.png)
@@ -122,6 +158,7 @@ Hold your hand upright, about shoulder height, with the back of it to the camera
 | Pedal fast | R2 plus repeated Cross taps |
 | Lean | Left stick X |
 | Raise your middle finger, if turned on | R1 |
+| Say a [voice command](#voice-controls), if turned on | Its button |
 | Stop pedalling | R2 released; optionally L2 for a moment |
 
 ### Pedalling backwards
@@ -186,7 +223,7 @@ While playing (here with a test stream from a pretend PS5):
 | G | Calibrates the centre |
 | N | Gives the middle finger |
 
-A game controller connected to the Mac works too. Bike, keyboard and controller add up: buttons combine, and for each stick axis and trigger the stronger input wins.
+A game controller connected to the Mac works too. Bike, voice, keyboard and controller add up: buttons combine, and for each stick axis and trigger the stronger input wins.
 
 ## Simulation mode
 
@@ -198,7 +235,7 @@ Choose **Simulation** on the Ryde page to use the app without a bike. Presets an
 | --- | --- |
 | `packages/app` | Window, state, pages, settings and the main loop |
 | `packages/rp` | PS5 Remote Play: discovery, wake-up, pairing, session, stream, ciphers, error correction |
-| `packages/ride` | Turns pedalling and lean into controller input |
+| `packages/ride` | Turns pedalling, lean, the hand gesture and voice commands into controller input |
 | `packages/ble` | Reads bike packets and decides what to ask of the Bluetooth radio |
 | `packages/pad` | The controller state, and how inputs combine |
 | `packages/mac` | Blood declarations for the macOS shims |
@@ -207,16 +244,16 @@ The protocol core is made of state machines without I/O. `Takion` (the UDP trans
 
 The app has two threads of its own:
 
-- **The app thread** runs the window. Every 8 ms while playing, and every 16 ms otherwise, it reads the bike, the webcam's landmarks, the keyboard and the controller, and works out the new controller state.
+- **The app thread** runs the window. Every 8 ms while playing, and every 16 ms otherwise, it reads the bike, the webcam's landmarks, the microphone's transcript, the keyboard and the controller, and works out the new controller state.
 - **The PS5 thread** searches, pairs and plays. It reads the latest controller state and passes video and audio to the decoders.
 
-In `packages/app`, `main.blood` has the window and the loop, `app.blood` the state, `wizard.blood` the PS5 setup, `psn.blood` the PlayStation sign-in, `pages.blood` and `wizard_view.blood` the pages, `worker.blood` the PS5 thread, `controls.blood` the keyboard and controller mapping, and `settings.blood` the saved settings.
+In `packages/app`, `main.blood` has the window and the loop, `app.blood` the state, `wizard.blood` the PS5 setup, `psn.blood` the PlayStation sign-in, `pages.blood`, `voice_view.blood` and `wizard_view.blood` the pages, `worker.blood` the PS5 thread, `controls.blood` the keyboard and controller mapping, and `settings.blood` the saved settings.
 
 ### What Blood could and could not do
 
 Blood handles the window and the interface, sockets, threads, the protocol and the tests. The whole app has played a 1080p, 60 frames per second, 15 Mbit/s H.265 test stream with lost packets from a pretend PS5 on the same Mac, using about 6 % of a processor core.
 
-It has no packages for the macOS frameworks that this app needs. Those are reached through six small Objective-C files in `packages/mac/shim`:
+It has no packages for the macOS frameworks that this app needs. Those are reached through seven small Objective-C files in `packages/mac/shim`:
 
 | Shim | Frameworks | Why it exists |
 | --- | --- | --- |
@@ -226,8 +263,9 @@ It has no packages for the macOS frameworks that this app needs. Those are reach
 | `camera.m` | AVFoundation, Vision | Captures the webcam and finds shoulders, head, eyes and finger joints |
 | `input.m` | GameController, Foundation | Reads controllers and held keys, and keeps the display awake |
 | `signin.m` | WebKit, AppKit, Foundation | Shows Sony's sign-in page and reports the address it ends at. Sends the two web requests that turn it into an account ID, because Blood's TLS says not to use it in production yet |
+| `voice.m` | Speech, AVFoundation | Listens to the microphone and hands over the words, on this Mac only |
 
-The shims make no decisions about the Ryde. Parsing, mapping and steering are in Blood.
+The shims make no decisions about the Ryde. Parsing, mapping, steering and matching commands are in Blood.
 
 ## Security
 
@@ -243,7 +281,7 @@ The shims make no decisions about the Ryde. Parsing, mapping and steering are in
 - Stopping is noticed late on some bikes. A bike that sends only revolution counters (CSC) counts as stopped after 2.5 seconds without a turn. If a bike goes silent, its last values count for 3 seconds.
 - Local network only. There is no connection from outside your home.
 - Video is H.264 or H.265 without HDR. The app asks for 1080p at 60 frames per second.
-- No haptics, adaptive triggers, motion sensors or microphone.
+- No haptics, adaptive triggers, motion sensors or voice chat.
 
 ## Tests
 
@@ -254,9 +292,10 @@ blood test
 scripts/check-media.sh
 scripts/check-signin.sh
 scripts/check-hands.sh
+scripts/check-voice.sh
 ```
 
-`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address. `check-hands.sh` runs the hand detection, on pictures if you name some.
+`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address. `check-hands.sh` runs the hand detection, on pictures if you name some. `check-voice.sh` lets the Mac speak some commands and checks that it understands them.
 
 ## Licence
 
