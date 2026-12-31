@@ -3,8 +3,8 @@ interface Props { id: string; title: string; status: 'ready' | 'planned' | 'mixe
 const { id, title, status } = Astro.props;
 const label = {
   ready: 'You can do this now',
-  planned: 'Planned, not built yet',
-  mixed: 'PS5 side works now, app side planned',
+  planned: 'App step, in development',
+  mixed: 'PS5 side works now, app side in development',
 }[status];
 ---
 <li class="stop" id={id}>

@@ -7,9 +7,10 @@ import instrument from '@fontsource-variable/instrument-sans/files/instrument-sa
 import { Image, getImage } from 'astro:assets';
 import Wordmark from '../components/Wordmark.astro';
 import Demo from '../components/Demo.astro';
+import Ryder from '../components/Ryder.astro';
 import Stop from '../components/Stop.astro';
-import hero from '../assets/art/hero.webp';
-import heroTall from '../assets/art/hero-tall.webp';
+import plateWide from '../assets/art/plate-wide.webp';
+import plateTall from '../assets/art/plate-tall.webp';
 import pedal from '../assets/art/pedal.webp';
 import lean from '../assets/art/lean.webp';
 import room from '../assets/art/room.webp';
@@ -21,14 +22,12 @@ const url = Astro.site!.href;
 const ogImage = new URL('og.jpg', Astro.site).href;
 const heroAlt = 'Illustration of a woman ryding an exercise bike beside a bay at night, with palms and a large pink sun behind her';
 
-const wide = await getImage({ src: hero, widths: [1200, 1600, 2048], sizes: '100vw', quality: 78 });
-const tall = await getImage({ src: heroTall, widths: [480, 760, 1024], sizes: '100vw', quality: 72 });
+const wide = await getImage({ src: plateWide, widths: [1200, 1600, 2048], sizes: '100vw', quality: 78 });
+const tall = await getImage({ src: plateTall, widths: [480, 760, 1024], sizes: '100vw', quality: 72 });
 
 const SONY_MAC = 'https://www.playstation.com/en-us/support/games/playstation-remote-play-on-pc-and-mac/';
 const SONY_SETTINGS = 'https://www.playstation.com/en-us/support/games/remote-play-settings/';
 const SONY_TROUBLE = 'https://www.playstation.com/en-us/support/games/ps4-remote-play-connection-troubleshooting/';
-const CHIAKI_CONFIG = 'https://chiaki-ng.github.io/chiaki-ng/setup/configuration/';
-const CHIAKI_REMOTE = 'https://chiaki-ng.github.io/chiaki-ng/setup/remoteconnection/';
 
 const nav = [
   ['How it works', '#how'],
@@ -82,10 +81,26 @@ const stops = [
 
     <main id="main">
       <section class="hero frame">
+        <div class="stage" role="img" aria-label={heroAlt}>
+        <div class="scene">
         <picture>
           <source media="(max-width: 1099px)" srcset={tall.srcSet.attribute} sizes="100vw" width="1024" height="1536" />
-          <img src={wide.src} srcset={wide.srcSet.attribute} sizes="100vw" width="2048" height="1152" alt={heroAlt} fetchpriority="high" />
+          <img src={wide.src} srcset={wide.srcSet.attribute} sizes="100vw" width="2048" height="1152" alt="" fetchpriority="high" />
         </picture>
+        <div class="streets"><div></div></div>
+        <Ryder />
+        </div>
+        </div>
+        <script is:inline>
+          {
+            // Show the ryder once both images are ready, so legs never appear alone.
+            const hero = document.currentScript.parentElement;
+            const images = [...hero.querySelectorAll('.ryder img')];
+            hero.classList.add('loading');
+            Promise.allSettled(images.map((img) => img.decode())).then(() => hero.classList.remove('loading'));
+            new IntersectionObserver(([entry]) => hero.classList.toggle('away', !entry.isIntersecting)).observe(hero);
+          }
+        </script>
         <div class="hero-copy">
           <Wordmark layout="stacked" class="hero-mark" />
           <h1>Ryde a real bike through Leonida.</h1>
@@ -99,7 +114,7 @@ const stops = [
 
       <section id="how" class="wrap">
         <h2>Your legs are the controller</h2>
-        <p class="lede">LeonidaRyder is a small native Mac app built on the open-source Remote Play client <span class="nowrap">chiaki-ng</span>. It shows your PS5 on the Mac and turns what you do on the bike into input. It’s in development, so this is the plan, not a finished feature list.</p>
+        <p class="lede">LeonidaRyder is our own PS5 Remote Play client, a native Mac app written in <a href="https://blood-lang.org">Blood</a> and built only for ryding in GTA&nbsp;6. It shows your PS5 on the Mac and turns what you do on the bike into input. It’s in development, so this is the plan, not a finished feature list.</p>
 
         <div class="feature">
           <Image src={pedal} alt="Illustration of a ryder’s feet turning the pedals of an exercise bike" widths={[480, 800, 1200]} sizes="(max-width: 800px) 92vw, 640px" class="frame" />
@@ -146,7 +161,7 @@ const stops = [
 
       <section id="setup" class="wrap">
         <h2>Setup guide</h2>
-        <p class="lede">Seven stops from a cold console to your first ryde. The PS5 steps follow Sony’s current support pages and you can do them today. Steps inside the app are marked as planned and may change before release.</p>
+        <p class="lede">Seven stops from a cold console to your first ryde. The PS5 steps follow Sony’s current support pages and you can do them today. Steps inside the app are still being built and may change before release.</p>
 
         <div class="guide">
           <nav class="stops-nav" aria-label="Setup steps">
@@ -164,21 +179,20 @@ const stops = [
             </Stop>
 
             <Stop id="psn" title="Sign in to PSN" status="planned">
-              <p>To pair with a PS5, a Remote Play client needs your PSN account ID. That’s a number tied to your account, not the online ID your friends see. Clients based on chiaki use it in base64 form, a short string of letters and digits that ends in <code>=</code>.</p>
+              <p>To pair with a PS5, LeonidaRyder needs your PSN account ID. That’s a number tied to your account, not the online ID your friends see. It’s usually written in base64, a short string of letters and digits that ends in <code>=</code>.</p>
               <p>The plan is two ways to provide it:</p>
               <ul>
-                <li><b>Sign in.</b> You log in on Sony’s own page and the app fills in the account ID. chiaki-ng already works this way.</li>
-                <li><b>Enter it by hand.</b> If you already have the base64 account ID from another chiaki client, paste it in.</li>
+                <li><b>Sign in.</b> You log in on Sony’s own page and the app fills in the account ID.</li>
+                <li><b>Enter it by hand.</b> If you already know your account ID, paste it in, either in base64 or as the plain number.</li>
               </ul>
               <p>Use the account that’s signed in on the PS5. When a sign-in flow gives you a redirect link or token, treat it like a password and don’t share it.</p>
-              <p class="source">chiaki-ng: <a href={CHIAKI_CONFIG}>registration and account ID</a></p>
             </Stop>
 
             <Stop id="pair" title="Pair the Mac" status="mixed">
               <ol class="steps">
                 <li>Put the Mac and the PS5 on the same network.</li>
                 <li>On the PS5, go to <b>Settings &gt; System &gt; Remote Play &gt; Pair Device</b>. Some guides and system versions call it <b>Link Device</b>. A number appears on the TV. That’s your PIN.</li>
-                <li>In LeonidaRyder, pick your PS5 and type in the PIN. <em>Planned.</em></li>
+                <li>In LeonidaRyder, pick your PS5 and type in the PIN. <em>In development.</em></li>
               </ol>
               <p>Keep the PIN on screen until the Mac confirms. If you leave the page, open it again and use the new number.</p>
               <p class="source">Sony: <a href={`${SONY_SETTINGS}`}>Pair Device</a></p>
@@ -191,7 +205,7 @@ const stops = [
                 <li><b>Pause big downloads</b> on the console and on everything else that shares the connection.</li>
                 <li><b>Playing away from home</b> depends on your router. Turning on UPnP often improves the NAT type. Sony says NAT Type 3 may not work with Remote Play, and lists UDP port 8572 for its own app. Whether LeonidaRyder’s first release will work away from home isn’t decided.</li>
               </ul>
-              <p class="source">Sony: <a href={SONY_TROUBLE}>Remote Play connection help</a>. chiaki-ng: <a href={CHIAKI_REMOTE}>remote connections</a></p>
+              <p class="source">Sony: <a href={SONY_TROUBLE}>Remote Play connection help</a></p>
             </Stop>
 
             <Stop id="bike" title="Connect the bike" status="planned">
@@ -222,7 +236,7 @@ const stops = [
                 <li>Set the threshold about 15 to 20 rpm above it.</li>
                 <li>Sprint for a few seconds. If it kicks in while you cruise, raise the threshold. If you can’t reach it, lower it.</li>
               </ol>
-              <p>Those numbers are a starting point from us, not measured defaults. You can feel out the idea in <a href="#demo">the slider sketch</a>.</p>
+              <p>The app currently starts at 80&nbsp;rpm. You can feel out the idea in <a href="#demo">the slider sketch</a>.</p>
             </Stop>
           </ol>
         </div>
@@ -264,7 +278,7 @@ const stops = [
         <div class="faq">
           <details><summary>When can I download it?</summary><p>There’s no date yet. The app is in development and hasn’t been released. The download will appear on this page.</p></details>
           <details><summary>Does it work with other bikes?</summary><p>It’s being built for DH FitLife bikes. No others are planned so far.</p></details>
-          <details><summary>Is this a mod?</summary><p>No. It’s a Remote Play client. The game runs unmodified on your PS5, and the Mac sends input the way a Remote Play client does.</p></details>
+          <details><summary>Is this a mod?</summary><p>No. It’s our own Remote Play client, written in Blood. The game runs unmodified on your PS5, and the Mac sends input the way a Remote Play client does.</p></details>
           <details><summary>Is it approved by Sony or Rockstar?</summary><p>No. It’s an unofficial project and neither company has endorsed it. Read the PlayStation and game terms and decide for yourself before you use it.</p></details>
           <details><summary>Does GTA 6 work over Remote Play?</summary><p>The app depends on it, and we haven’t confirmed it here. Sony notes that <a href={SONY_TROUBLE}>some games don’t support Remote Play</a>.</p></details>
           <details><summary>What happens to the webcam video?</summary><p>How the app handles it isn’t documented yet, so this page makes no promises about it.</p></details>

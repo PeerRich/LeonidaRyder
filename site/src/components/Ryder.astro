@@ -1,0 +1,97 @@
+---
+// The hero ryder: raster bike and upper body, SVG legs, cranks and flywheel.
+// Every moving part is its own element, animated with transform only.
+import bike from '../assets/art/bike.webp';
+import torso from '../assets/art/torso.webp';
+import { getImage } from 'astro:assets';
+import { css, RIG, HIP, CRANK, CRANK_LENGTH, THIGH, SHIN, HANDS, REST } from '../lib/pedaling.mjs';
+
+const bikeImg = await getImage({ src: bike, width: 900, quality: 80 });
+const torsoImg = await getImage({ src: torso, width: 900, quality: 82 });
+
+const pct = (v: number) => `${((v / RIG) * 100).toFixed(4)}%`;
+const box = (x: number, y: number, w: number, h: number) =>
+  `left:${pct(x)};top:${pct(y)};width:${pct(w)};height:${pct(h)}`;
+const origin = ([x, y]: number[]) => `transform-origin:${pct(x)} ${pct(y)}`;
+
+const KNEE = [HIP[0], HIP[1] + THIGH];
+const ANKLE = [KNEE[0], KNEE[1] + SHIN];
+const TOP_PEDAL = [CRANK[0], CRANK[1] - CRANK_LENGTH];
+const WHEEL = [385, 684];
+
+// Bounds printed by scripts/build-rig.mjs. The body was drawn larger than the bike.
+const BODY = 0.62;
+const legs = {
+  near: { skin: '#e99b73', light: '#f3b48f', shade: '#cf7d58', short: '#e84981', shortLight: '#f06194', shortShade: '#c9336a', sock: '#f4e2c8', shoe: '#f4e6d0', shoeShade: '#dcc6a8', sole: '#fbf3e4' },
+  far: { skin: '#cc8058', light: '#cc8058', shade: '#b46d48', short: '#b92f63', shortLight: '#b92f63', shortShade: '#a32655', sock: '#dccab0', shoe: '#dccbb2', shoeShade: '#c2ad8e', sole: '#e8dcc6' },
+};
+---
+<Fragment set:html={`<style>${css()}</style>`} />
+<div class="ryder" style={`--rest:${REST}`} aria-hidden="true">
+  {(['far', 'near'] as const).map((side) => {
+    const c = legs[side];
+    return (
+      <Fragment>
+        {side === 'near' && (
+          <Fragment>
+            <img class="r-part" style={box(186.3, 167.6, 564.8, 672.7)} src={bikeImg.src} width={bikeImg.attributes.width} height={bikeImg.attributes.height} alt="" fetchpriority="high" />
+            <div class="r-wheel" style={origin(WHEEL)}>
+              <svg class="r-part" style={box(WHEEL[0] - 84, WHEEL[1] - 84, 168, 168)} viewBox="-84 -84 168 168">
+                <circle r="76" fill="#24264f" stroke="#8a8fd6" stroke-width="9" />
+                {[0, 60, 120, 180, 240, 300].map((a) => (
+                  <path d="M-7 -22L-5 -72H5L7 -22Z" transform={`rotate(${a})`} fill={a === 0 ? '#f0507a' : '#5a5fa8'} />
+                ))}
+                <circle r="24" fill="#34366b" stroke="#8a8fd6" stroke-width="6" />
+              </svg>
+            </div>
+          </Fragment>
+        )}
+        <div class={`r-side r-${side}`}>
+          <div class="r-crank" style={origin(CRANK)}>
+            <svg class="r-part" style={box(CRANK[0] - 24, CRANK[1] - 94, 48, 118)} viewBox="-24 -94 48 118">
+              <path d="M-9 0L-7 -70A7 7 0 0 1 7 -70L9 0Z" fill={side === 'near' ? '#a9a6dd' : '#5a5fa8'} />
+              <circle r="19" fill="#1b1c40" />
+              <circle r="11" fill="none" stroke={side === 'near' ? '#8a8fd6' : '#5a5fa8'} stroke-width="6" />
+            </svg>
+            <div class="r-pedal" style={origin(TOP_PEDAL)}>
+              <svg class="r-part" style={box(TOP_PEDAL[0] - 34, TOP_PEDAL[1] - 14, 68, 28)} viewBox="-34 -14 68 28">
+                <rect x="-32" y="-9" width="64" height="19" rx="6" fill="#1b1c40" />
+                <rect x="-15" y="-5" width="30" height="11" rx="3" fill={side === 'near' ? '#c4c1ea' : '#5a5fa8'} />
+              </svg>
+            </div>
+          </div>
+          {side === 'near' && (
+            <div class="r-body" style={origin(HANDS)}>
+              <img class="r-part" style={box(195 + 68 * BODY, -120 + 131.3 * BODY, 714.8 * BODY, 611.7 * BODY)} src={torsoImg.src} width={torsoImg.attributes.width} height={torsoImg.attributes.height} alt="" fetchpriority="high" />
+            </div>
+          )}
+          <div class="r-thigh" style={origin(HIP)}>
+            <svg class="r-part" style={box(HIP[0] - 70, HIP[1] - 70, 140, 330)} viewBox="-70 -70 140 330">
+              <path d="M-50 -6C-56 60 -44 140 -34 196C-37 232 -20 248 2 248C24 247 35 230 34 208C35 150 50 84 54 10C56 -36 30 -54 2 -54C-28 -54 -48 -38 -50 -6Z" fill={c.skin} />
+              <path d="M-51 20C-54 80 -43 145 -34 196C-37 224 -26 240 -13 245C-27 230 -29 212 -27 194C-35 140 -46 84 -43 20Z" fill={c.light} />
+              <path d="M53 26C49 90 35 150 34 208C35 222 30 236 20 243C26 226 22 206 24 188C28 130 42 84 44 26Z" fill={c.shade} />
+              <path d="M-52 -6C-55 24 -54 46 -52 68C-20 88 20 98 47 96C52 66 56 40 56 10C58 -38 30 -56 2 -56C-28 -56 -50 -40 -52 -6Z" fill={c.short} />
+              <path d="M-52 60L-52 68C-20 88 20 98 47 96L48 88C20 90 -20 80 -52 60Z" fill={c.shortShade} />
+            </svg>
+            <div class="r-knee" style={origin(KNEE)}>
+              <svg class="r-part" style={box(KNEE[0] - 50, KNEE[1] - 50, 100, 300)} viewBox="-50 -50 100 300">
+                <path d="M-34 0C-35 60 -25 140 -20 216H22C24 174 44 122 42 68C40 40 34 20 34 0A34 34 0 0 0 -34 0Z" fill={c.skin} />
+                <path d="M-34 0C-35 60 -25 140 -20 216H-13C-17 140 -28 60 -26 0A26 26 0 0 1 -18 -20A34 34 0 0 0 -34 0Z" fill={c.light} />
+                <path d="M22 216C24 174 44 122 42 68C41 52 37 38 35 24C35 90 12 140 10 216Z" fill={c.shade} />
+              </svg>
+              <div class="r-ankle" style={origin(ANKLE)}>
+                <svg class="r-part" style={box(ANKLE[0] - 110, ANKLE[1] - 50, 170, 140)} viewBox="-110 -50 170 140">
+                  <path d="M-24 -36Q0 -30 26 -36L31 18H-27Z" fill={c.sock} />
+                  <path d="M-31 3C-22 11 -8 11 4 7C16 3 26 -9 36 -8C43 -6 39 10 42 24C46 36 49 48 46 62H-96C-104 51 -94 41 -78 37C-56 31 -42 18 -31 3Z" fill={c.shoe} />
+                  <path d="M46 48L44 66H-96C-99 61 -99 56 -97 52C-60 58 -10 56 12 46C26 40 38 40 45 42Z" fill={c.shoeShade} />
+                  <path d="M-98 58C-60 64 0 62 46 56C50 66 46 74 38 75H-86C-96 75 -101 67 -98 58Z" fill={c.sole} />
+                  <path d="M-38 16L-25 25M-50 25L-38 34M-63 31L-53 40" stroke={c.shoeShade} stroke-width="4" stroke-linecap="round" fill="none" />
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Fragment>
+    );
+  })}
+</div>

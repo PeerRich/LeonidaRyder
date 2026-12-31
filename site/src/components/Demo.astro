@@ -24,10 +24,10 @@
       <input type="range" data-in="lean" min="-30" max="30" value="0" />
     </label>
     <label>
-      <span>Sprint threshold <output data-out="threshold">85 rpm</output></span>
-      <input type="range" data-in="threshold" min="60" max="110" value="85" />
+      <span>Sprint threshold <output data-out="threshold">80 rpm</output></span>
+      <input type="range" data-in="threshold" min="60" max="110" value="80" />
     </label>
-    <p class="note">This sketch runs on sliders, not on the app. The numbers are examples, and the real defaults aren’t set yet.</p>
+    <p class="note">This sketch runs on sliders, not on the app. The sprint threshold and the dead zone around center match the app’s current defaults, which may still change.</p>
   </div>
 </div>
 
@@ -39,7 +39,7 @@
   const roads = root.querySelectorAll('[data-road]');
   const dash = one<SVGPathElement>('[data-dash]');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const DEADZONE = 4;
+  const DEADZONE = 3;
 
   let cadence = 60;
   let offset = 0;

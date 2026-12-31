@@ -61,8 +61,38 @@ img, svg { display: block; max-width: 100%; }
 @media (hover: hover) { .top nav a:hover { color: var(--cream); } }
 
 .hero { position: relative; margin-inline: var(--gutter); overflow: hidden; background: var(--navy); }
-.hero picture, .hero img { position: absolute; inset: 0; width: 100%; height: 100%; }
-.hero img { object-fit: cover; object-position: right bottom; }
+.stage { position: absolute; inset: 0; overflow: hidden; }
+/* Sized by height, so a very wide hero never crops the ryder. The left edge fades into the frame. */
+.scene { position: absolute; right: 0; bottom: 0; height: 100%; aspect-ratio: 16 / 9; --rig: 50.3%; --rig-x: 46.85%; --rig-y: 9.3%; }
+.scene > picture, .scene > picture img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scene > picture { mask-image: linear-gradient(90deg, transparent, #000 14%); }
+
+.streets { position: absolute; inset: 0 0 0 -100%; overflow: hidden; mask-image: linear-gradient(90deg, #000 65%, transparent 78%); }
+.streets div { position: absolute; top: 0; bottom: 0; left: -1440px; right: 0; background: url('/map.svg') 0 -240px / 1440px 1600px; animation: streets 30s linear infinite; }
+@keyframes streets { to { transform: translateX(1440px); } }
+
+.ryder { position: absolute; left: var(--rig-x); top: var(--rig-y); width: var(--rig); aspect-ratio: 1; --turn: 1s; }
+.ryder div { position: absolute; inset: 0; }
+.ryder::before { content: ''; position: absolute; left: 16%; top: 91.6%; width: 72%; height: 3.4%; border-radius: 50%; background: #1b1c40; opacity: .7; }
+.r-part { position: absolute; max-width: none; overflow: visible; }
+/* Limbs are nested so joints can't separate. The shin tucks behind the thigh. */
+.r-knee { z-index: -1; }
+.r-thigh, .r-knee, .r-ankle, .r-crank, .r-pedal, .r-body { animation: r-thigh var(--turn) linear infinite; will-change: transform; }
+.r-knee { animation-name: r-knee; }
+.r-ankle { animation-name: r-ankle; }
+.r-crank { animation-name: r-crank; }
+.r-pedal { animation-name: r-pedal; }
+.r-body { animation-name: r-body; }
+.r-far div { animation-delay: calc(var(--turn) / -2); }
+.r-wheel { animation: r-wheel calc(var(--turn) * .75) linear infinite; will-change: transform; }
+@keyframes r-wheel { to { transform: rotate(-360deg); } }
+
+/* Set by the script in index.astro while the ryder is loading or out of view. */
+.loading .ryder { opacity: 0; }
+.away .stage * { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .stage * { animation: none !important; }
+}
 .hero-copy { position: relative; display: flex; flex-direction: column; justify-content: center; min-height: min(clamp(560px, calc(100svh - 120px), 800px), 52vw); max-width: 50%; padding: 48px 24px 48px clamp(28px, 5vw, 80px); }
 .hero-mark { width: min(100%, 34vw, 470px); height: auto; }
 .hero h1 { margin-top: 32px; font-size: clamp(1.75rem, 3vw, 2.625rem); }
@@ -134,8 +164,10 @@ footer p { max-width: 75ch; margin-top: 20px; font-size: .9375rem; }
 
 @media (max-width: 1099px) {
   .hero { display: flex; flex-direction: column-reverse; }
-  .hero picture, .hero img { position: static; height: auto; }
-  .hero img { aspect-ratio: 1024 / 1010; object-position: center bottom; mask-image: linear-gradient(transparent, #000 12%); }
+  .stage { position: relative; aspect-ratio: 1024 / 1010; mask-image: linear-gradient(transparent, #000 12%); }
+  .scene { width: 100%; height: auto; aspect-ratio: 2 / 3; --rig: 85.3%; --rig-x: 1.2%; --rig-y: 39.7%; }
+  .scene > picture { mask-image: none; }
+  .streets { inset: 0; mask-image: linear-gradient(#000 48%, transparent 60%); }
   .hero-copy { min-height: 0; max-width: none; padding: 36px 24px 0; }
   .hero-mark { width: min(78%, 400px); }
 }
