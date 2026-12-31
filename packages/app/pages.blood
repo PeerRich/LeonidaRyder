@@ -119,7 +119,7 @@ priv fn ryde_page(mut v: ui.View<Msg>, s: App, w: f32) {
 }
 
 priv fn radio_text(s: App) -> str {
-    if s.link.radio == 0 && s.scanning { return "Allow Bluetooth when macOS asks." }
+    if s.link.radio == 0 && s.scanning { return "Allow Bluetooth when macOS asks. If it does not ask, turn on LeonidaRyder in System Settings > Privacy & Security > Bluetooth and open the app again." }
     match s.link.radio { 0 => "Bluetooth is off for this app until you search.", 2 => "This Mac has no Bluetooth LE.", 3 => if s.link.restricted { "This Mac's administrator or Screen Time does not let LeonidaRyder use Bluetooth." } else { "LeonidaRyder is not allowed to use Bluetooth. Turn it on in System Settings > Privacy & Security > Bluetooth, then open the app again." }, 4 => "Bluetooth is turned off. Turn it on in System Settings > Bluetooth.", 5 => "", _ => "Bluetooth is starting." }
 }
 
@@ -137,7 +137,7 @@ priv fn trouble_line(mut v: ui.View<Msg>, s: App) {
     let text = bike_trouble(s)
     if text.is_empty() { return }
     body(mut v, "radio", text)
-    if s.link.radio == 3 || s.link.radio == 4 { button(mut v, "settings", "Open System Settings", .Main, .BluetoothSettings) }
+    if s.link.radio == 3 || s.link.radio == 4 || (s.link.radio == 0 && s.scanning) { button(mut v, "settings", "Open System Settings", .Main, .BluetoothSettings) }
 }
 
 /// How near the device is, or how else it was found.

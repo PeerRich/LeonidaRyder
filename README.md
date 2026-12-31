@@ -58,7 +58,7 @@ Then click **Start Ryde**. From now on the app connects by itself when it opens;
 
 ![The Bike page](docs/screenshots/bike.png)
 
-1. Close FitShow and any other bike app, also on your phone. Most bikes talk to one app at a time.
+1. Disconnect the bike from phones and tablets. Most bikes talk to one device at a time. Other apps on this Mac can stay connected.
 2. Pedal a little to wake the bike.
 3. Open **Bike**, click **Search**, then **Connect**. The app remembers the bike and reconnects to it, also while another app on this Mac is connected to it.
 

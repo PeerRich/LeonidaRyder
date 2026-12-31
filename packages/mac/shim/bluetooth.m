@@ -123,6 +123,7 @@ static void found(CBPeripheral *p, NSNumber *rssi, NSString *name, NSArray<NSStr
 // The first call asks the user for permission.
 void lr_ble_scan(bool on) {
     if (!radio) {
+        LOG("starting, permission %ld", (long)CBManager.authorization);
         radio = [Radio new];
         events = [NSMutableArray new];
         devices = [NSMutableArray new];

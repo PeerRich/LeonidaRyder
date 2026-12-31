@@ -399,7 +399,7 @@ pub fn App.on(mut s: App, move msg: Msg) {
         }
         .Center => { s.ryde.lean.calibrate(); s.settings.lean_center = s.ryde.lean.center; s.unsaved = true }
         .Scan => { s.scanning = !s.scanning; s.link.hurry() }
-        .BluetoothSettings => { s.orders.push(.Settings { permission: s.link.radio == 3 }) }
+        .BluetoothSettings => { s.orders.push(.Settings { permission: s.link.radio != 4 }) }
         .Connect { device } => {
             for o in s.link.join(device, s.now_ms) { s.orders.push(o.clone()) }
             s.keep_bike()
