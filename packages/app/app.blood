@@ -62,6 +62,7 @@ pub enum Msg {
     Start
     Stop
     Hud
+    SteeringBar
     Fullscreen
 }
 
@@ -109,6 +110,9 @@ pub enum Dial {
     Bitrate
 }
 
+/// How gently the dot on the steering bar follows.
+priv const BAR_MS: f64 = 60.0
+
 /// Pictures taken for each lesson.
 pub const TEACH: u64 = 5
 
@@ -129,6 +133,8 @@ pub struct App {
     pub now_ms: u64 = 0
     pub distance_m: f64 = 0.0
     pub moving_ms: f64 = 0.0
+    /// The dot on the steering bar, following the lean: -1 and 1 are full steering.
+    pub bar: f64 = 0.0
     pub camera: i32 = mac.CAMERA_OFF
     pub landmarks: mac.Landmarks = mac.Landmarks {}
     pub fingers: mac.Hands = mac.Hands {}
@@ -245,6 +251,9 @@ pub fn App.advance(mut s: App, dt_ms: f64) {
     s.scout.pick_up = s.voice.last == ride.PICK_UP && s.voice.last_ms_ago < 1000.0
     s.scene = s.scout.step(s.settings.scene, s.pad.pressed(pad.TRIANGLE), s.model.ready(), dt_ms)
     let bike = s.ryde.step_in(s.settings.ride, s.settings.scene, s.scene, s.cadence(), speed, dt_ms)
+    // The webcam sees less often than the screen changes, so the dot glides.
+    let lean = if s.ryde.lean.tracking() { s.settings.ride.lean.reach(s.ryde.lean.degrees()) } else { 0.0 }
+    s.bar += (lean - s.bar) * (1.0 - std.f64.exp(-(std.f64.max(dt_ms, 0.0)) / BAR_MS))
     if s.camera == mac.CAMERA_ON && s.settings.gesture.on && s.fingers.number != s.looked_at {
         s.looked_at = s.fingers.number
         s.gesture.observe(middle_finger(s.fingers, s.landmarks.aspect))
@@ -437,6 +446,7 @@ pub fn App.on(mut s: App, move msg: Msg) {
         .Codec => { s.settings.video.codec = if s.settings.video.codec is .H265 { .H264 } else { .H265 }; s.unsaved = true }
         .Start => s.start(true)
         .Stop => { s.stopping = true }
+        .SteeringBar => { s.settings.steering_bar = !s.settings.steering_bar; s.unsaved = true }
         .Hud => { s.hud = !s.hud }
         .Fullscreen => {}
     }

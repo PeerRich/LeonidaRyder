@@ -18,8 +18,12 @@ pub struct Settings {
     pub bike: str = ""
     /// The same bike as macOS knows it. Empty in settings from before 0.0.6 until it next connects.
     pub bike_id: str = ""
+    /// The bar along the top of the game that shows the lean.
+    pub steering_bar: bool = true
     pub lean_center: f64 = 0.0
     pub webcam: bool = false
+    /// The defaults of 0.0.7 for starting off have been taken over.
+    pub starts_sooner: bool = false
 }
 
 priv fn folder() -> str needs { std.sys.Env } {
@@ -30,8 +34,14 @@ priv fn folder() -> str needs { std.sys.Env } {
 
 pub fn Settings.load() -> Settings needs { std.sys.Env, std.sys.Fs } {
     let s = try { std.json.decode<Settings>(std.sys.Fs.read_text("${folder()}/settings.json")?)? } catch { _ => Settings {} }
-    s.voice.trim()
+    s.update()
     s
+}
+
+/// Brings settings from an older version up to date, each step once. Later choices stay, even of an old value.
+pub fn Settings.update(mut s: Settings) {
+    s.voice.trim()
+    if !s.starts_sooner { s.starts_sooner = true; s.ride.drive.start_sooner() }
 }
 
 /// False if it could not be written. The folder is private to the user: the file holds the PS5 keys.

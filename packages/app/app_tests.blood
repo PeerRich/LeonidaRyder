@@ -382,3 +382,62 @@ test "app: with detection on and nothing taught, the bike goes on driving" {
     after(mut s, 200)
     assert s.scene == .Bike && s.pad.r2 > 200
 }
+
+test "app: the steering bar follows the lean smoothly, and moves inside the dead zone" {
+    let s = App { playing: true, pictures: 1, sim_lean: 10.0 }
+    s.advance(8.0)
+    let first = s.bar
+    assert first > 0.0 && first < 0.1
+    after(mut s, 1000)
+    assert std.f64.abs(s.bar - 0.5) < 0.01
+    s.sim_lean = 2.0
+    after(mut s, 1000)
+    assert std.f64.abs(s.bar - 0.1) < 0.01 && s.ryde.lean.steer == 0.0 && s.bar < s.settings.ride.lean.rest()
+    s.settings.ride.lean.invert = true
+    s.sim_lean = 90.0
+    after(mut s, 1000)
+    assert s.bar < -1.1
+    // Stepping out of view centres it.
+    s.simulate = false
+    after(mut s, 2000)
+    assert std.f64.abs(s.bar) < 0.01 && bar_text(s) == "Nobody in view"
+}
+
+test "app: the steering bar spans the top, can be hidden with U, and stays when the numbers go" {
+    let s = App { playing: true, pictures: 1, hud: false }
+    after(mut s, 100)
+    for size in [(1180.0f32, 780.0f32), (2560.0f32, 1440.0f32)] {
+        let w = ui.Scene.open<Msg>(1024, size.0, size.1)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert w.a11y.speak(ui.key("stage").child("top").child("value").child("t")).contains("Steering")
+        // The scale is even, clear of the window's buttons, and stays on the screen.
+        assert bar_x(size.0, 0.0) == size.0 / 2.0 && bar_x(size.0, -1.0) == 84.0 && bar_x(size.0, 1.0) == size.0 - 84.0
+        assert bar_x(size.0, -1.15) >= 10.0 && bar_x(size.0, 1.15) <= size.0 - 10.0
+    }
+    assert press(mut s, .Char { ch: 0x75 }, ui.Mods {}) && !s.shows_bar() && s.unsaved
+    assert press(mut s, .Char { ch: 0x75 }, ui.Mods {}) && s.shows_bar()
+    // On without asking, also for settings from before, but not without a webcam to lean at.
+    let old = std.json.decode<Settings>("{\"host\":\"a\"}") catch { _ => Settings {} }
+    assert old.steering_bar
+    s.simulate = false
+    assert !s.shows_bar()
+    s.settings.webcam = true
+    assert s.shows_bar()
+}
+
+test "app: the old starting values move to the new ones once, and changed ones stay" {
+    let old = "{\"ride\":{\"drive\":{\"cadence\":{\"start\":15.0,\"full\":65.0,\"sprint\":80.0,\"sprint_max\":110.0},\"speed\":{\"start\":3.0,\"full\":24.0,\"sprint\":28.0,\"sprint_max\":40.0},\"throttle_min\":0.25}}}"
+    let s = std.json.decode<Settings>(old) catch { _ => Settings {} }
+    s.update()
+    let d = s.ride.drive
+    assert d.cadence.start == 8.0 && d.cadence.full == 65.0 && d.speed.start == 3.0 && d.throttle_min == 0.4
+    // Somebody who prefers the old value afterwards keeps it.
+    s.ride.drive.cadence.start = 15.0
+    let back = std.json.decode<Settings>(std.json.encode(s)) catch { _ => Settings {} }
+    back.update()
+    assert back.starts_sooner && back.ride.drive.cadence.start == 15.0
+    let fresh = Settings {}
+    fresh.update()
+    assert fresh.ride == ride.Config {}
+}

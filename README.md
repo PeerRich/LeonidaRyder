@@ -16,7 +16,7 @@ You need a Mac with Apple silicon. For real use you also need a PS5, a Bluetooth
 
 1. Download `LeonidaRyder-macos-arm64.zip` from [Releases](https://github.com/PeerRich/LeonidaRyder/releases) and unzip it.
 2. Move `LeonidaRyder.app` to Applications and open it.
-3. The app is ad-hoc signed and not notarized, so macOS blocks it the first time. Go to **System Settings > Privacy & Security**, find the message about LeonidaRyder and click **Open Anyway**.
+3. The app is [not notarized](docs/signing.md), so macOS blocks it the first time. Go to **System Settings > Privacy & Security**, find the message about LeonidaRyder and click **Open Anyway**.
 
 macOS asks for access to Bluetooth, the camera, the microphone, speech recognition and the local network when the app first uses each one.
 
@@ -75,7 +75,7 @@ FitShow bikes answer only when asked, so the app sends two read-only questions i
 
 **If the bike is not found**, the Bike page says why:
 
-- **Not allowed:** turn on LeonidaRyder in **System Settings > Privacy & Security > Bluetooth** and open the app again. macOS can ask again after an update.
+- **Not allowed:** turn on LeonidaRyder in **System Settings > Privacy & Security > Bluetooth** and open the app again. From version 0.0.7 on, macOS keeps the permission when you update. If it lists LeonidaRyder twice, remove the older entry.
 - **Turned off:** turn on Bluetooth in System Settings.
 - **Can't be found:** pedal a little to wake the bike up, and disconnect it from phones and tablets.
 
@@ -106,6 +106,16 @@ If the numbers stay at zero, open **Bluetooth debug**. It lists all devices, the
 | Curve | 1.3 | Higher is gentler near the middle |
 | Smoothing | 90 ms | Higher is steadier but slower |
 | Invert steering | off | Swaps left and right |
+
+### The steering bar
+
+![The steering bar over the game](docs/screenshots/v007-steering-bar.png)
+
+While you play, a bar along the top edge of the game shows your lean, so you can balance without looking away. The dot follows your body.
+
+- The white tick is the middle. It turns green while you are in the dead zone, the lighter band around it, where nothing steers.
+- The two thin marks are full steering. Below the bar is what goes to the PS5, from -1 to 1.
+- **U** hides or shows the bar, and so does the switch on the **Lean** page. It needs the webcam or the simulation.
 
 If the camera loses you for 0.4 seconds, the stick returns to the centre. Camera pictures stay on the Mac and are never saved.
 
@@ -210,13 +220,13 @@ The mapping is a starting point. These are the defaults:
 
 | Setting | Cadence | Speed |
 | --- | --- | --- |
-| Throttle starts | 15 rpm | 4 km/h |
+| Throttle starts | 8 rpm | 1.5 km/h |
 | Full throttle | 70 rpm | 24 km/h |
 | Sprint starts | 80 rpm | 28 km/h |
 | Fastest taps | 110 rpm | 40 km/h |
 
 - **Throttle** follows cadence or speed, whichever asks for more. You can choose just one.
-- **R2** starts at 25 % and rises to 100 %. It builds up over about 150 ms and lets go at once.
+- **R2** starts at 40 % and rises to 100 %. It builds up over about 150 ms and lets go at once.
 - **Sprint** taps Cross 3 to 8 times a second. It ends 5 % below the point where it starts, so it does not flicker.
 - **Brake when you stop pedalling** is off. When on, L2 goes to 50 % after 400 ms and lets go after another 1.5 seconds, because holding it could roll a bike backwards.
 
@@ -251,6 +261,7 @@ While playing (here with a test stream from a pretend PS5):
 | --- | --- |
 | Esc | Ends the session |
 | H | Hides or shows the HUD |
+| U | Hides or shows the [steering bar](#the-steering-bar) |
 | F | Full screen |
 | G | Calibrates the centre |
 | N | Gives the middle finger |

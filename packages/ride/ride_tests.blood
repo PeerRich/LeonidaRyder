@@ -4,11 +4,11 @@ priv fn near(a: f64, b: f64, tolerance: f64) -> bool { std.f64.abs(a - b) <= tol
 
 test "R2 curve: silent below start, minimum at start, full at full, rising between" {
     let c = DriveConfig {}
-    assert throttle_for(c, c.cadence, 0.0) == 0.0 && throttle_for(c, c.cadence, 14.9) == 0.0
-    assert throttle_for(c, c.cadence, 15.0) == 0.25
+    assert throttle_for(c, c.cadence, 0.0) == 0.0 && throttle_for(c, c.cadence, 7.9) == 0.0
+    assert throttle_for(c, c.cadence, 8.0) == 0.4 && throttle_for(c, c.speed, 1.4) == 0.0 && throttle_for(c, c.speed, 1.5) == 0.4
     assert throttle_for(c, c.cadence, 70.0) == 1.0 && throttle_for(c, c.cadence, 200.0) == 1.0
     let last = 0.0
-    for rpm in 15..=70 {
+    for rpm in 8..=70 {
         let t = throttle_for(c, c.cadence, rpm.to_f64())
         assert t > last
         last = t
@@ -93,7 +93,7 @@ test "throttle builds up over time and never overshoots" {
     let c = DriveConfig {}
     let d = Drive {}
     let first = d.step(c, 70.0, 0.0, 8.0).throttle
-    assert first >= 0.25 && first < 0.5
+    assert first >= 0.4 && first < 0.5
     for _ in 0..200 { assert d.step(c, 70.0, 0.0, 8.0).throttle <= 1.0 }
     assert d.throttle > 0.99
 }

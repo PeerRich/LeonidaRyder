@@ -38,8 +38,21 @@ cp "$root/packaging/AppIcon.icns" "$root/LICENSE" "$root/NOTICE" "$app/Contents/
 cp "$blood/LICENSE" "$app/Contents/Resources/LICENSE-blood"
 cp "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" "$app/Contents/Resources/"
 
-codesign --force --deep --sign - "$app"
+# Signing with the same certificate each time is how macOS knows an update is the same app and keeps its permissions.
+# See docs/signing.md. Without the certificate the app is signed ad hoc, and macOS asks again after each update.
+keys=${LEONIDARYDER_SIGNING:-$HOME/.leonidaryder-signing}
+if [ -f "$keys/signing.keychain-db" ] && [ -f "$keys/certificate.pem" ]; then
+    leaf=$(/usr/bin/openssl x509 -in "$keys/certificate.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')
+    # Through standard input, so that the password is not in the list of running programs.
+    printf 'unlock-keychain -p %s "%s"\n' "$(cat "$keys/keychain-password.txt")" "$keys/signing.keychain-db" | security -i > /dev/null
+    codesign --force --keychain "$keys/signing.keychain-db" --sign "$leaf" --timestamp=none \
+        "-r=designated => identifier \"com.peerrich.LeonidaRyder\" and certificate leaf = H\"$leaf\"" "$app"
+else
+    echo "No signing certificate in $keys: signing ad hoc." >&2
+    codesign --force --sign - "$app"
+fi
 codesign --verify --deep --strict "$app"
+codesign --display --requirements - "$app" 2> /dev/null
 ditto -c -k --keepParent "$app" "$zip"
 echo "Built: $app"
 echo "Built: $zip"

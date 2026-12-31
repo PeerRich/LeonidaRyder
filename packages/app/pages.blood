@@ -254,6 +254,7 @@ priv fn lean_page(mut v: ui.View<Msg>, s: App) {
             dial(mut v, s, .LeanCurve, "Curve (higher is gentler near the middle)", "", 0.5, 3.0, 0.05, 340.0)
             dial(mut v, s, .Smoothing, "Smoothing", "ms", 0.0, 400.0, 10.0, 340.0)
             toggle(mut v, "invert", "Invert steering", s.settings.ride.lean.invert, .Invert)
+            toggle(mut v, "bar", "Show a steering bar at the top of the game (U while you ryde)", s.settings.steering_bar, .SteeringBar)
         }
     }
     gesture_panel(mut v, s)
@@ -401,6 +402,7 @@ priv fn stage(mut v: ui.View<Msg>, s: App) {
                 soft(mut v, "esc", "Esc cancels")
             }
         }
+        if s.shows_bar() { steering_bar(mut v, s, w) }
         if s.hud {
             v.col("over", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(18.0) }) { mut v =>
                 v.row("line", ui.Box { gap: 16.0, align: .End, justify: .SpaceBetween }) { mut v =>
@@ -419,6 +421,7 @@ priv fn stage(mut v: ui.View<Msg>, s: App) {
                         if s.voice.last_ms_ago < 2000.0 { voice_lamp(mut v, "said", s) }
                         pad_drawing(mut v, "pad", s.pad, 200.0)
                         soft(mut v, "help", "Esc ends · H hides · F full screen · G centre")
+                        soft(mut v, "help2", "U hides the steering bar")
                     }
                 }
             }
@@ -426,7 +429,7 @@ priv fn stage(mut v: ui.View<Msg>, s: App) {
     }
     v.key(.Escape, ui.Mods {}, .Stop)
     if s.settings.scene.on { for i in 0..ride.SCENES.len() { v.key(.Char { ch: 0x31 + i.to_u32() }, ui.Mods {}, .Teach { scene: ride.SCENES[i].0 }) } }
-    for k in [(0x68u32, Msg.Hud), (0x66u32, Msg.Fullscreen), (0x67u32, Msg.Center), (0x6Eu32, Msg.TryGesture), (0x79u32, Msg.NextForce)] { v.key(.Char { ch: k.0 }, ui.Mods {}, k.1.clone()) }
+    for k in [(0x68u32, Msg.Hud), (0x75u32, Msg.SteeringBar), (0x66u32, Msg.Fullscreen), (0x67u32, Msg.Center), (0x6Eu32, Msg.TryGesture), (0x79u32, Msg.NextForce)] { v.key(.Char { ch: k.0 }, ui.Mods {}, k.1.clone()) }
 }
 
 pub fn draw(s: App, mut v: ui.View<Msg>) {

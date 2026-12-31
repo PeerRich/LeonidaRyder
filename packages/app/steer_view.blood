@@ -1,0 +1,54 @@
+/// The steering bar along the top edge of the game, to balance by.
+namespace app
+
+priv const BAR_H: f32 = 28.0
+/// Keeps the scale clear of the window's own buttons at the left, and the same at the right.
+priv const BAR_SIDE: f32 = 84.0
+
+priv fn clear(rgb: u32, alpha: f32) -> ui.Color { ui.Color.from_rgb(rgb, alpha) }
+
+priv fn plain_stroke(color: ui.Color, width: f32) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND } }
+
+/// A level line along the middle of the bar.
+priv fn level(mut c: ui.canvas.Ctx, a: f32, b: f32, color: ui.Color, width: f32) { c.line(ui.canvas.Pt.new(a, BAR_H / 2.0), ui.canvas.Pt.new(b, BAR_H / 2.0), plain_stroke(color, width)) }
+
+/// Whether there is a lean to show at all.
+pub fn App.shows_bar(s: App) -> bool { s.settings.steering_bar && (s.simulate || s.settings.webcam) }
+
+priv fn bar_text(s: App) -> str {
+    if !s.ryde.lean.tracking() { return "Nobody in view" }
+    "${if s.scene == .Foot && s.settings.scene.lean_looks { "Camera" } else { "Steering" }}  ${shown(s.ryde.lean.steer, 2)}"
+}
+
+/// Where a lean lies on a bar this wide: -1 and 1 are full steering.
+priv fn bar_x(w: f32, at: f64) -> f32 {
+    let half = w / 2.0
+    std.f32.clamp(half + at.to_f32() * std.f32.max(half - BAR_SIDE, 40.0), 10.0, w - 10.0)
+}
+
+priv fn steering_bar(mut v: ui.View<Msg>, s: App, w: f32) {
+    let c = s.settings.ride.lean
+    let seen = s.ryde.lean.tracking()
+    let still = seen && std.f64.abs(s.bar) <= c.rest()
+    let (mid, x) = (bar_x(w, 0.0), bar_x(w, s.bar))
+    let (left, right) = (bar_x(w, -c.rest()), bar_x(w, c.rest()))
+    let (from, to) = (bar_x(w, -1.0), bar_x(w, 1.0))
+    v.col("top", ui.Box { h: .Fill, gap: 5.0, align: .Center }) { mut v =>
+        let glass = v.style(ui.Style { bg: .Some(clear(NIGHT, 0.8)) })
+        v.col("track", ui.Box { w: fixed(w), h: fixed(BAR_H), style: glass }) { mut v =>
+            v.canvas("bar", ui.Size { w, h: BAR_H }, |mut c, _t| {
+                let y = BAR_H / 2.0
+                level(mut c, 10.0, w - 10.0, clear(EDGE, 0.55), 8.0)
+                // The dead zone, and where steering is at its fullest.
+                level(mut c, left, right, clear(if still { MINT } else { CREAM }, 0.35), 8.0)
+                for at in [from, to] { c.line(ui.canvas.Pt.new(at, y - 7.0), ui.canvas.Pt.new(at, y + 7.0), plain_stroke(clear(SOFT, 0.75), 2.0)) }
+                if seen { level(mut c, mid, x, clear(PINK, 0.7), 4.0) }
+                c.line(ui.canvas.Pt.new(mid, 4.0), ui.canvas.Pt.new(mid, BAR_H - 4.0), plain_stroke(ink(if still { MINT } else { 0xffffff }), if still { 5.0 } else { 3.0 }))
+                level(mut c, x - 0.1, x + 0.1, ink(if seen { 0xffffff } else { NIGHT }), 20.0)
+                level(mut c, x - 0.1, x + 0.1, ink(if seen { PINK } else { MUTED }), 15.0)
+            })
+        }
+        let pill = v.style(ui.Style { bg: .Some(clear(NIGHT, 0.8)), radius: 9.0 })
+        v.row("value", ui.Box { w: fixed(120.0), justify: .Center, pad: ui.Insets.xy(8.0, 3.0), style: pill }) { mut v => text_as(mut v, "t", bar_text(s), 13.0, ui.FACE_SEMIBOLD, if still { MINT } else { CREAM }) }
+    }
+}

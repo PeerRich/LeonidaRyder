@@ -63,10 +63,24 @@ pub fn pose_angle(p: Pose, aspect: f64) -> f64 {
 /// Stick position from -1 to 1 for a lean of `degrees` from centre.
 pub fn steer_for(c: LeanConfig, degrees: f64) -> f64 {
     if std.f64.is_nan(degrees) { return 0.0 }
-    let reach = ratio(std.f64.abs(degrees) * c.sensitivity, c.deadzone, std.f64.max(c.full, c.deadzone + 0.1))
+    let reach = ratio(std.f64.abs(degrees) * c.sensitivity, c.deadzone, c.end())
     let v = std.f64.copysign(curved(reach, c.curve), degrees)
     if v == 0.0 { 0.0 } else if c.invert { -v } else { v }
 }
+
+/// The lean at which steering is full.
+priv fn LeanConfig.end(c: LeanConfig) -> f64 { std.f64.max(c.full, c.deadzone + 0.1) }
+
+/// The lean on a straight scale where -1 and 1 are full steering, in the direction it steers. Unlike the stick it
+/// also moves inside the dead zone. Goes a little past the ends.
+pub fn LeanConfig.reach(c: LeanConfig, degrees: f64) -> f64 {
+    if std.f64.is_nan(degrees) { return 0.0 }
+    let at = std.f64.clamp(degrees * c.sensitivity / c.end(), -1.15, 1.15)
+    if c.invert { -at } else { at }
+}
+
+/// How far the dead zone goes on the scale of `reach`.
+pub fn LeanConfig.rest(c: LeanConfig) -> f64 { c.deadzone / c.end() }
 
 /// Makes the ryder's current position the new centre.
 pub fn Lean.calibrate(mut l: Lean) { l.center = l.raw }
