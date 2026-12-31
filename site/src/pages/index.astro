@@ -39,7 +39,7 @@ const SONY_TROUBLE = 'https://www.playstation.com/en-us/support/games/ps4-remote
 const PSN_SIGN_IN =
   'https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code&client_id=ba495a24-818c-472b-b12d-ff231c1b5745&redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect&scope=psn:clientapp&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal';
 
-const VERSION = '0.0.4';
+const VERSION = '0.0.5';
 const DOWNLOAD = 'https://github.com/PeerRich/LeonidaRyder/releases/latest';
 const ACCOUNT_LOOKUP = 'https://psn.flipscreen.games/';
 
@@ -49,7 +49,7 @@ const commands = [
   ['Fuck off', 'Kicks while ryding', 'Square'],
   ['Pick up', 'Picks up the bike', 'Triangle'],
   ['Bunny hop', 'Hops', 'Circle'],
-  ['Go go go', 'Sprints', 'Cross, tapped quickly'],
+  ['Flip off', 'Gives the middle finger', 'R1'],
   ['Ring ring', 'Rings the bell', 'L3'],
   ['Look back', 'Looks behind', 'R3'],
 ];
@@ -177,6 +177,11 @@ const stops = [
           <dl class="needs">
             {commands.map(([say, does, button]) => <div><dt>“{say}”</dt><dd>{does} ({button})</dd></div>)}
           </dl>
+        </div>
+
+        <div class="try">
+          <h3>Experimental: auto bike detection</h3>
+          <p>Get off the bike and pedaling makes you walk. Get into a car and it’s the gas pedal. The app tells which from the game’s picture, once you turn it on and teach it.</p>
         </div>
 
         <div class="feature">
