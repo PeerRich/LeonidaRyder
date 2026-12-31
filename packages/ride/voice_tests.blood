@@ -51,7 +51,7 @@ test "voice: every default phrase leads to its own command" {
         for p in k.phrases.split(",") { assert once(p) == k.name; n += 1 }
         for b in 0..a { assert !k.clashes(c.commands[b]) }
     }
-    assert n > 50 && n <= 100
+    assert n > 40 && n <= 100
     let lines: u64 = 0
     for _ in c.vocabulary().split("\n") { lines += 1 }
     assert lines == n
@@ -68,7 +68,7 @@ test "voice: a growing and corrected transcript fires once" {
     let v = Voice {}
     let c = VoiceConfig {}
     assert say(mut v, c, ["Fuck", "Fuck off", "Fuck off", "Funk off", "Fuck off man", "Fuck off, man"]) == "Kick while ryding"
-    assert say(mut v, c, ["Go", "Go go", "Go go go go", "Go go go"]) == "Sprint"
+    assert say(mut v, c, ["Ring", "Ring ring", "Ring ring ring", "Ring ring"]) == "Ring the bell"
     // Several in one breath, in the order they were said.
     assert say(mut v, c, ["pick", "pick up", "pick up bunny", "pick up bunny hop", "pick up bunny hop horn"]) == "Pick up the bike, Bunny hop, Ring the bell"
 }
@@ -143,7 +143,7 @@ test "voice: holds, bursts and combinations" {
 test "voice: real transcripts" {
     for r in [
         ("Fuck|Fuck off", "Kick while ryding"), ("Pick|Pick up", "Pick up the bike"), ("Bun|Bunny|Bunny hop", "Bunny hop")
-        ("Get|Get off", "Get off the bike"), ("Go|Go go|Go go go go|Go go go", "Sprint"), ("Fast|Fast faster", "Sprint"), ("Slow|Slow down", "Brake")
+        ("Get|Get off", "Get off the bike"), ("Ring|Ring ring", "Ring the bell"), ("Go|Go go|Go go go go|Go go go", ""), ("Fast|Fast faster", ""), ("Slow|Slow down", "")
         ("Gone|Gun away", "Put the gun away"), ("Crowd|Crouch", "Crouch"), ("Self|Selfie", "Take a screenshot"), ("Menü", "Pause")
     ] {
         let v = Voice {}
@@ -157,4 +157,21 @@ test "voice: real transcripts" {
     for w in talk { so_far = "$so_far $w"; steps.push(so_far.clone()) }
     let v = Voice {}
     assert say(mut v, VoiceConfig {}, steps) == ""
+}
+
+test "voice: the old sprint and brake commands go once, edited and own ones stay" {
+    let mine = Command { name: "Radio", phrases: "next song", buttons: pad.LEFT }
+    let c = VoiceConfig { commands: needless() }
+    c.commands.push(mine.clone())
+    c.commands[1].phrases = "whoa"
+    c.trim()
+    assert c.trimmed && c.commands.len() == 2 && c.commands[0].phrases == "whoa" && c.commands[1] == mine
+    // Added again on purpose.
+    c.commands.push(needless()[0].clone())
+    c.trim()
+    assert c.commands.len() == 3
+    let d = VoiceConfig {}
+    d.trim()
+    assert d.commands == default_commands()
+    for k in default_commands() { for old in needless() { assert !k.clashes(old) } }
 }

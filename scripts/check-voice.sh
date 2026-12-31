@@ -13,7 +13,7 @@ sed -n 's/.*phrases: "\([^"]*\)", buttons.*/\1/p' "$here/packages/ride/voice.blo
 if [ $# -gt 0 ]; then "$here/build/check-voice" en-US "$work/phrases.txt" "$@" 2>/dev/null; exit; fi
 
 "$here/build/check-voice"
-for said in "fuck off" "pick up" "bunny hop" "get off" "slow down" "look back" "ring ring" "middle finger"; do
+for said in "fuck off" "pick up" "bunny hop" "get off" "gun away" "look back" "ring ring" "middle finger"; do
     say -v Samantha -o "$work/$said.aiff" "$said"
 done
 # Side by side, as each takes as long as it is spoken.

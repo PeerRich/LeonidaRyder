@@ -126,8 +126,6 @@ The Mac's own speech model does the listening. It works offline, and no sound le
 | pick up | aufheben, heb auf | Picks up the bike | Triangle |
 | bunny hop, hop, jump | hüpfen, spring | Hops | Circle |
 | get off | absteigen, steig ab | Gets off the bike | Triangle, held 0.6 s |
-| sprint, go go go, faster | schneller | Sprints | Cross, tapped quickly for 3 s |
-| stop, brake, slow down | bremsen, stopp | Brakes | L2, held 1.5 s |
 | horn, ring ring, honk | hupe, klingel | Rings the bell | L3 |
 | look back, behind me | schau zurück, hinter mir | Looks behind | R3, held 1.5 s |
 | flip off, middle finger | mittelfinger, stinkefinger | Gives the middle finger | R1, held 0.6 s |
@@ -139,7 +137,7 @@ The Mac's own speech model does the listening. It works offline, and no sound le
 | photo, selfie, screenshot | foto | The PS5 takes a screenshot | Create, held 1 s |
 | pause, menu | menü | Pauses | Options |
 
-The buttons are best guesses for GTA 6's Default control scheme, from [this bicycle table](https://gtabest.com/gta-6/controls/bicycle) and [this list](https://gtaplaybook.com/gta6/answers/controls/). Some share a button because the game decides by the situation: Triangle picks up a bike when you stand next to it and gets off when you sit on it, and Circle hops on a bike and crouches on foot. "Flip off" needs the gun put away, so say "holster" first.
+These are the things that pedalling and leaning cannot do. The buttons are best guesses for GTA 6's Default control scheme, from [this bicycle table](https://gtabest.com/gta-6/controls/bicycle) and [this list](https://gtaplaybook.com/gta6/answers/controls/). Some share a button because the game decides by the situation: Triangle picks up a bike when you stand next to it and gets off when you sit on it, and Circle hops on a bike and crouches on foot. "Flip off" needs the gun put away, so say "holster" first.
 
 **Make your own.** Click **Add a command**, type what you want to say, with commas between alternatives, and choose one or more buttons. They can be tapped, held or tapped quickly. **Test** presses them right away. You can edit, switch off or delete every command, and **Reset to defaults** brings the list above back.
 

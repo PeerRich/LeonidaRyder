@@ -26,7 +26,9 @@ priv fn folder() -> str needs { std.sys.Env } {
 }
 
 pub fn Settings.load() -> Settings needs { std.sys.Env, std.sys.Fs } {
-    try { std.json.decode<Settings>(std.sys.Fs.read_text("${folder()}/settings.json")?)? } catch { _ => Settings {} }
+    let s = try { std.json.decode<Settings>(std.sys.Fs.read_text("${folder()}/settings.json")?)? } catch { _ => Settings {} }
+    s.voice.trim()
+    s
 }
 
 /// False if it could not be written. The folder is private to the user: the file holds the PS5 keys.

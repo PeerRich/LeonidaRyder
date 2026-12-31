@@ -30,6 +30,8 @@ pub struct VoiceConfig {
     /// The shortest time before the same command counts again.
     pub cooldown_ms: f64 = 1200.0
     pub commands: Vec<Command> = default_commands()
+    /// The defaults of version 0.0.4 that pedalling has made needless are gone.
+    pub trimmed: bool = false
 }
 
 /// What a command can press, in the order of the settings.
@@ -38,6 +40,8 @@ pub const VOICE_BUTTONS: [(u32, str); 18] = [
     (pad.L1, "L1"), (pad.L3, "L3"), (USE_R2, "R2"), (pad.R1, "R1"), (pad.R3, "R3"), (pad.TOUCHPAD, "Touchpad"), (pad.OPTIONS, "Options"), (pad.CREATE, "Create"), (pad.PS, "PS")
 ]
 
+/// Only what pedalling and leaning cannot do.
+///
 /// Best guesses for GTA 6's Default control scheme, put together from players' guides. Everyone can edit them in the app.
 ///
 /// Some commands share a button, because the game itself decides by the situation:
@@ -50,9 +54,6 @@ pub fn default_commands() -> Vec<Command> {
         Command { name: "Pick up the bike", phrases: "pick up, aufheben, heb auf", buttons: pad.TRIANGLE }
         Command { name: "Bunny hop", phrases: "bunny hop, hop, jump, hüpfen, spring", buttons: pad.CIRCLE }
         Command { name: "Get off the bike", phrases: "get off, absteigen, steig ab", buttons: pad.TRIANGLE, press: .Hold, ms: 600.0 }
-        Command { name: "Sprint", phrases: "sprint, go go go, faster, schneller", buttons: pad.CROSS, press: .Burst, ms: 3000.0 }
-        // L2 also reverses once the bike stands still, so it lets go by itself.
-        Command { name: "Brake", phrases: "stop, brake, slow down, bremsen, stopp", buttons: USE_L2, press: .Hold, ms: 1500.0 }
         Command { name: "Ring the bell", phrases: "horn, ring ring, honk, hupe, klingel", buttons: pad.L3 }
         Command { name: "Look behind", phrases: "look back, behind me, schau zurück, hinter mir", buttons: pad.R3, press: .Hold, ms: 1500.0 }
         Command { name: "Middle finger", phrases: "flip off, middle finger, mittelfinger, stinkefinger", buttons: pad.R1, press: .Hold, ms: 600.0 }
@@ -66,6 +67,22 @@ pub fn default_commands() -> Vec<Command> {
         Command { name: "Take a screenshot", phrases: "photo, selfie, screenshot, foto", buttons: pad.CREATE, press: .Hold, ms: 1000.0 }
         Command { name: "Pause", phrases: "pause, menu, menü", buttons: pad.OPTIONS }
     ]
+}
+
+/// Version 0.0.4 came with these. Pedalling faster sprints, and stopping brakes.
+priv fn needless() -> Vec<Command> {
+    [
+        Command { name: "Sprint", phrases: "sprint, go go go, faster, schneller", buttons: pad.CROSS, press: .Burst, ms: 3000.0 }
+        Command { name: "Brake", phrases: "stop, brake, slow down, bremsen, stopp", buttons: USE_L2, press: .Hold, ms: 1500.0 }
+    ]
+}
+
+/// Removes them once from saved settings, unless they were edited. What somebody adds later stays, even the same words.
+pub fn VoiceConfig.trim(mut c: VoiceConfig) {
+    if c.trimmed { return }
+    c.trimmed = true
+    let old = needless()
+    c.commands = [k.clone() for k in c.commands if k != old[0] && k != old[1]]
 }
 
 /// Lower case words without punctuation. Umlauts are spelled out, so "menü" and "menue" are the same.
