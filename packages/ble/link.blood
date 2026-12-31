@@ -30,7 +30,7 @@ pub const CAN_INDICATE: u64 = 0x20
 
 /// Something for the radio to do.
 @derive(Eq, Show)
-pub enum Order { Connect { device: u32 }, Notify { value: u32 }, Write { value: u32, data: Vec<u8> } }
+pub enum Order { Connect { device: u32 }, Disconnect { device: u32 }, Notify { value: u32 }, Quiet { value: u32 }, Read { value: u32 }, Write { value: u32, data: Vec<u8> } }
 
 pub struct Link {
     /// CoreBluetooth's state: 3 not allowed, 4 off, 5 on.
@@ -46,6 +46,9 @@ pub struct Link {
     priv poll_at: u64 = 0
     priv poll_totals: bool = false
 }
+
+/// A radio nobody has heard from yet, looking for the bike with this name (empty for any).
+pub fn Link.new(wanted: str) -> Link { Link { wanted: wanted.clone() } }
 
 priv const LOG_MAX: u64 = 400
 

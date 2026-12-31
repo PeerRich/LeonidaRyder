@@ -106,7 +106,7 @@ pub fn big_message(version: u32, session_id: str, launch_spec: str, key: [u8], s
     message_with(MSG_BIG, FIELD_BIG, w.finish())
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct VideoProfile {
     pub width: u32 = 1920
     pub height: u32 = 1080

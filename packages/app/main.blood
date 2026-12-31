@@ -1,0 +1,147 @@
+/// Joins the window, the Mac's devices and the PS5 thread.
+namespace app
+
+/// How often the controller state is worked out and pictures are shown.
+priv const TICK_MS: i64 = 8
+
+priv fn radio(mut s: App, mut buffer: Vec<u8>) needs { mac.Bluetooth } {
+    // Bounded, so that a chatty device cannot hold up the window.
+    for _ in 0..64u64 {
+        let n = mac.Bluetooth.next(mut buffer)
+        if n == 0 { break }
+        let event = std.text.from_utf8_lossy(buffer[0..n])
+        let orders = s.link.handle(event, s.now_ms)
+        for o in move orders { s.orders.push(move o) }
+    }
+    if s.link.poll(s.now_ms) is .Some(o) { s.orders.push(move o) }
+    let orders = std.mem.take(mut s.orders)
+    for o in move orders {
+        match o {
+            .Connect { device } => mac.Bluetooth.connect(device, true)
+            .Disconnect { device } => mac.Bluetooth.connect(device, false)
+            .Notify { value } => mac.Bluetooth.notify(value, true)
+            .Quiet { value } => mac.Bluetooth.notify(value, false)
+            .Read { value } => mac.Bluetooth.read(value)
+            .Write { value, data } => mac.Bluetooth.write(value, data)
+        }
+    }
+}
+
+priv fn hands(mut s: App) needs { mac.Input } {
+    let g = mac.Gamepad {}
+    s.gamepad = mac.Input.gamepad(mut g)
+    let real = if s.gamepad { from_gamepad(g) } else { pad.State {} }
+    // On the other pages the keys belong to the text fields.
+    let keys = if s.playing || s.page == .Ryde { from_keys({ code => mac.Input.key(code) }) } else { pad.State {} }
+    s.hands = pad.merge(real, keys)
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost
+        mac.Video, mac.Audio, mac.Bluetooth, mac.Camera, mac.Input
+    } {
+        let wheel = std.sync.Shared.new_mutex<Wheel>(Wheel {})
+        defer std.sync.Shared.release_mutex(move wheel)
+        let jobs = std.sync.Channel.new<Job>(0)
+        defer std.sync.Channel.release(move jobs)
+        let news = std.sync.Channel.new<News>(0)
+        defer std.sync.Channel.release(move news)
+        let sink = news.sink()
+        defer std.sync.Sink.release(move sink)
+
+        let s = App { settings: Settings.load() }
+        s.simulate = s.settings.bike.is_empty()
+        s.launch(std.os.args())
+        s.ryde.lean.center = s.settings.lean_center
+        s.link.wanted = s.settings.bike.clone()
+        s.scanning = !s.settings.bike.is_empty()
+
+        provide { rp.Rider.Session(wheel.share(), sink.share()) } { scope {
+            let worker = fork { work(jobs, sink) }
+            defer std.tasks.Task.cancel(move worker)
+            window(mut s, jobs, news, wheel)
+            // Lets a running session say goodbye to the PS5.
+            wheel.with_mutex { mut w => w.stop = true }
+            std.sync.Channel.close(jobs)
+            let limit = std.sys.Clock.now() + 1500000000
+            while s.busy && std.sys.Clock.now() < limit {
+                while news.try_recv() is .Ok(n) { s.hear(n) }
+                std.sys.Clock.sleep(std.time.millis(20))
+            }
+        } }
+    }
+    0
+}
+
+priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, wheel: std.sync.Shared<std.sync.Mutex<Wheel>>)
+    needs { ui.WindowHost, ui.MacUnsafeHost, mac.Video, mac.Bluetooth, mac.Camera, mac.Input, std.sys.Clock, std.sys.Fs, std.sys.Env }
+{
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let buffer = Vec.filled<u8>(8192, 0)
+    let last = std.sys.Clock.now()
+    let scanning = false
+    let webcam = false
+    let awake = false
+    let save_at: u64 = 0
+    loop {
+        let more = r.next(mut s,
+            |_s, mut sh| {
+                sh.window(ui.app.MAIN, "LeonidaRyder", 1180.0, 780.0)
+                sh.every("tick", std.time.millis(TICK_MS), Msg.Tick)
+            },
+            |_id, s, mut v| draw(s, mut v),
+            |mut s, move m, mut c| {
+                if m is .Fullscreen { c.fullscreen() }
+                s.on(move m)
+            })
+        if !more { break }
+        while news.try_recv() is .Ok(n) { s.hear(n) }
+        let asked = std.mem.take(mut s.jobs)
+        for j in move asked { let _ = jobs.try_send(move j) }
+        if !s.ticked { continue }
+        s.ticked = false
+
+        let now = std.sys.Clock.now()
+        let dt = (now - last).to_f64() / 1000000.0
+        last = now
+        s.now_ms = now / 1000000
+
+        if s.scanning != scanning { scanning = s.scanning; mac.Bluetooth.scan(scanning) }
+        // Asking for events before the first search would already ask for permission.
+        if scanning || s.link.radio != 0 { radio(mut s, mut buffer) }
+        if s.settings.webcam != webcam { webcam = s.settings.webcam; mac.Camera.run(webcam) }
+        s.camera = mac.Camera.state()
+        if webcam { mac.Camera.landmarks(mut s.landmarks) }
+        hands(mut s)
+        s.advance(dt)
+        let to_send = Wheel { pad: s.pad, stop: s.stopping, hevc: s.settings.video.codec is .H265 }
+        wheel.with_mutex { mut w => w = to_send }
+        if s.playing != awake { awake = s.playing; mac.Input.keep_awake(awake) }
+
+        if s.playing {
+            let picture = mac.Video.take()
+            if picture != 0 {
+                s.pictures = mac.Video.frames()
+                show(mut r, SCREEN, picture)
+            }
+        }
+        if webcam && s.page == .Lean {
+            let picture = mac.Camera.take()
+            if picture != 0 { show(mut r, PREVIEW, picture) }
+        }
+        if s.unsaved && save_at == 0 { save_at = s.now_ms + 500 }
+        if save_at != 0 && s.now_ms >= save_at { save_at = 0; s.unsaved = false; keep(mut s) }
+    }
+    if s.unsaved { keep(mut s) }
+}
+
+priv fn keep(mut s: App) needs { std.sys.Env, std.sys.Fs } {
+    if !s.settings.save() { s.trouble = "The settings could not be saved." }
+}
+
+priv fn show(mut r: ui.app.Runner<ui.app.Main, Msg>, slot: u32, picture: u64) needs { ui.WindowHost, ui.MacUnsafeHost, mac.Video } {
+    let _ = r.with_window(ui.app.MAIN) { mut w => if ui.ExternalSlot.new(slot) is .Some(e) { let _ = w.bind_external(e, .PixelBuffer, picture, true) } }
+    mac.Video.release(picture)
+}

@@ -13,7 +13,7 @@ pub enum Pose {
     Face { center: Point, roll: f64 }
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct LeanConfig {
     /// Degrees either side of centre that do nothing.
     pub deadzone: f64 = 3.0

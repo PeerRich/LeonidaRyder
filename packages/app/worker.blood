@@ -1,0 +1,66 @@
+/// The second thread: everything that waits for the PS5.
+namespace app
+
+pub enum Job {
+    Discover { host: str }
+    Pair { host: str, account: [u8; 8], pin: u32 }
+    Wake { host: str, key: str }
+    Play { connect: rp.Connect }
+}
+
+pub enum News {
+    Status { text: str }
+    Found { consoles: Vec<rp.Found> }
+    Paired { paired: rp.Paired }
+    Trouble { text: str }
+    /// The job is over; the thread is free again.
+    Done
+}
+
+/// What the window's thread tells a running session.
+@derive(Copy)
+pub struct Wheel { pub pad: pad.State = pad.State {}, pub stop: bool = false, pub hevc: bool = true }
+
+priv fn let_go(move wheel: std.sync.Shared<std.sync.Mutex<Wheel>>, move news: std.sync.Sink<News>) {
+    std.sync.Shared.release_mutex(move wheel)
+    std.sync.Sink.release(move news)
+}
+
+layer rp.Rider.Session(move wheel: std.sync.Shared<std.sync.Mutex<Wheel>>, move news: std.sync.Sink<News>): rp.Rider needs { mac.Video, mac.Audio } {
+    defer let_go(move wheel, move news)
+    fn pad() -> pad.State { wheel.with_mutex { mut w => w.pad } }
+    fn stopping() -> bool { wheel.with_mutex { mut w => w.stop } }
+    fn status(text: str) { let _ = news.try_send(News.Status { text: text.clone() }) }
+    fn video(header: bool, data: [u8]) { let _ = mac.Video.feed(data, header, wheel.with_mutex { mut w => w.hevc }) }
+    fn audio(format: rp.AudioFormat, frame: [u8]) { let _ = mac.Audio.play(frame, format.rate, format.channels, format.frame_size) }
+}
+
+priv const SEARCH_MS: u64 = 2500
+
+priv fn carry_out(move job: Job, news: std.sync.Sink<News>)
+    needs { rp.Rider, mac.Video, mac.Audio, std.sys.Net, std.sys.Clock, std.sys.Random } fails { rp.Problem }
+{
+    match move job {
+        .Discover { host } => { let _ = news.try_send(News.Found { consoles: rp.discover(host, SEARCH_MS)? }) }
+        .Pair { host, account, pin } => { let _ = news.try_send(News.Paired { paired: rp.pair(host, account, pin)? }) }
+        .Wake { host, key } => {
+            rp.wake(host, key)?
+            let _ = news.try_send(News.Status { text: "Asked the PS5 to wake up. It takes about 20 seconds." })
+        }
+        .Play { connect } => {
+            defer { mac.Video.close(); mac.Audio.close() }
+            rp.play(connect)?
+        }
+    }
+}
+
+/// Runs jobs one after another until `jobs` is closed.
+pub fn work(jobs: std.sync.Channel<Job>, news: std.sync.Sink<News>)
+    needs { rp.Rider, mac.Video, mac.Audio, std.sys.Net, std.sys.Clock, std.sys.Random }
+{
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        carry_out(move job, news) catch { e => { let _ = news.try_send(News.Trouble { text: e.text.clone() }) } }
+        let _ = news.try_send(News.Done)
+    }
+}

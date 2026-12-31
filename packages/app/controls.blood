@@ -1,0 +1,61 @@
+/// Turns keys, a real controller and what the webcam sees into this app's own terms.
+namespace app
+
+/// Held keys and the button each stands for, by USB HID code.
+priv const KEYS: [(u32, u32); 17] = [
+    (0x2C, pad.CROSS), (0x06, pad.CIRCLE), (0x15, pad.SQUARE), (0x17, pad.TRIANGLE)
+    (0x50, pad.LEFT), (0x4F, pad.RIGHT), (0x52, pad.UP), (0x51, pad.DOWN)
+    (0x14, pad.L1), (0x08, pad.R1), (0x19, pad.L3), (0x05, pad.R3)
+    (0x12, pad.OPTIONS), (0x2B, pad.CREATE), (0x10, pad.TOUCHPAD), (0x13, pad.PS), (0x28, pad.CROSS)
+]
+
+pub const KEY_HELP: [(str, str); 12] = [
+    ("Space or Return", "Cross"), ("C", "Circle"), ("R", "Square"), ("T", "Triangle"), ("Arrows", "D-pad"), ("Q / E", "L1 / R1")
+    ("W A S D", "Left stick"), ("I J K L", "Right stick"), ("Z / X", "L2 / R2"), ("V / B", "L3 / R3"), ("O / Tab", "Options / Create"), ("M / P", "Touchpad / PS")
+]
+
+priv fn push(down: bool, up: bool) -> f64 { (if up { 1.0 } else { 0.0 }) - (if down { 1.0 } else { 0.0 }) }
+
+/// The keyboard as a controller. `held` answers for one key.
+pub fn from_keys(held: (u32) -> bool) -> pad.State {
+    let s = pad.State {}
+    for k in KEYS { if held(k.0) { s.buttons = s.buttons | k.1 } }
+    // On the wire a stick pushed up is negative.
+    s.left_x = pad.axis(push(held(0x04), held(0x07)))
+    s.left_y = pad.axis(push(held(0x1A), held(0x16)))
+    s.right_x = pad.axis(push(held(0x0D), held(0x0F)))
+    s.right_y = pad.axis(push(held(0x0C), held(0x0E)))
+    s.l2 = if held(0x1D) { 255 } else { 0 }
+    s.r2 = if held(0x1B) { 255 } else { 0 }
+    s
+}
+
+priv fn stick(x: f32) -> i16 { pad.axis(if std.f32.abs(x) < 0.08 { 0.0 } else { x.to_f64() }) }
+
+pub fn from_gamepad(g: mac.Gamepad) -> pad.State {
+    pad.State {
+        buttons: g.buttons
+        l2: pad.trigger(g.l2.to_f64())
+        r2: pad.trigger(g.r2.to_f64())
+        left_x: stick(g.left_x)
+        left_y: stick(-g.left_y)
+        right_x: stick(g.right_x)
+        right_y: stick(-g.right_y)
+    }
+}
+
+priv const SURE: f64 = 0.3
+
+priv fn point(p: [f64; 3]) -> ride.Point { ride.Point { x: p[0], y: p[1] } }
+
+/// Shoulders and head if all are in view, otherwise the tilt of the eyes.
+pub fn pose_of(m: mac.Landmarks) -> Option<ride.Pose> {
+    if m.left_shoulder[2] >= SURE && m.right_shoulder[2] >= SURE && m.head[2] >= SURE {
+        return .Some(.Body { head: point(m.head), left_shoulder: point(m.left_shoulder), right_shoulder: point(m.right_shoulder) })
+    }
+    if m.eye_a[2] < SURE || m.eye_b[2] < SURE { return .None }
+    // Facing the camera, the ryder's left eye is the one further right in the picture.
+    let (left, right) = if m.eye_a[0] > m.eye_b[0] { (m.eye_a, m.eye_b) } else { (m.eye_b, m.eye_a) }
+    let roll = std.f64.atan2(left[1] - right[1], (left[0] - right[0]) * m.aspect) * 57.29577951308232
+    .Some(.Face { center: ride.Point { x: (left[0] + right[0]) / 2.0, y: (left[1] + right[1]) / 2.0 }, roll })
+}

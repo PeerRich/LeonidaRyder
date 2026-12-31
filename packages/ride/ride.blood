@@ -1,7 +1,7 @@
 /// One tick of the whole bike: pedals and lean in, controller state out.
 namespace ride
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct Config {
     pub drive: DriveConfig = DriveConfig {}
     pub lean: LeanConfig = LeanConfig {}
@@ -30,6 +30,8 @@ pub fn Ryde.step(mut r: Ryde, c: Config, cadence: f64, speed: f64, dt_ms: f64) -
 /// Simulation presets as (cadence rpm, speed km/h).
 @derive(Copy, Eq, Show)
 pub enum Preset { Stop, Cruise, Fast, Sprint }
+
+pub const PRESETS: [(Preset, str); 4] = [(Preset.Stop, "Stop"), (Preset.Cruise, "Cruise"), (Preset.Fast, "Fast"), (Preset.Sprint, "Sprint")]
 
 pub fn Preset.values(p: Preset) -> (f64, f64) {
     match p {

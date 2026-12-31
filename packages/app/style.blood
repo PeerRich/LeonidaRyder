@@ -1,0 +1,128 @@
+/// The colours and the few controls every page uses.
+namespace app
+
+priv const NIGHT: u32 = 0x1b1c40
+priv const PANEL: u32 = 0x24264f
+priv const RAISED: u32 = 0x34366b
+priv const EDGE: u32 = 0x4a4d92
+priv const CREAM: u32 = 0xf5e9e0
+priv const SOFT: u32 = 0xb4b7ea
+priv const PINK: u32 = 0xf0507a
+priv const PINK_LIGHT: u32 = 0xff8fab
+priv const MINT: u32 = 0x7fe0b0
+
+priv fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+priv fn font(size: f32, face: u8) -> ui.Font { ui.Font { size_pt: size, face, explicit_face: true } }
+
+priv fn text_as(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, rgb: u32) {
+    let st = v.style(ui.Style { font: font(size, face), color: .Some(ink(rgb)) })
+    v.text(key, text, st)
+}
+
+priv fn body(mut v: ui.View<Msg>, key: str, text: str) { text_as(mut v, key, text, 13.0, ui.FACE_REGULAR, CREAM) }
+priv fn soft(mut v: ui.View<Msg>, key: str, text: str) { text_as(mut v, key, text, 12.0, ui.FACE_REGULAR, SOFT) }
+priv fn title(mut v: ui.View<Msg>, key: str, text: str) { text_as(mut v, key, text, 22.0, ui.FACE_BOLD, CREAM) }
+
+priv fn fixed(pt: f32) -> ui.Sizing { ui.Sizing.Fixed { pt } }
+
+priv fn panel(mut v: ui.View<Msg>, key: str, heading: str, w: ui.Sizing, inside: |mut ui.View<Msg>| -> ()) {
+    let st = v.style(ui.Style { bg: .Some(ink(PANEL)), radius: 12.0 })
+    v.col(key, ui.Box { w, gap: 10.0, pad: ui.Insets.all(16.0), style: st }) { mut v =>
+        if !heading.is_empty() { text_as(mut v, "heading", heading, 14.0, ui.FACE_SEMIBOLD, CREAM) }
+        inside(mut v)
+    }
+}
+
+priv enum Look { Main, Plain, Chosen }
+
+priv fn button(mut v: ui.View<Msg>, key: str, label: str, look: Look, move msg: Msg) {
+    let (bg, hover, color) = match look {
+        .Main => (PINK, PINK_LIGHT, NIGHT)
+        .Plain => (RAISED, EDGE, CREAM)
+        .Chosen => (SOFT, SOFT, NIGHT)
+    }
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(ink(bg)), hover_bg: .Some(ink(hover)), pressed_bg: .Some(ink(hover)), color: .Some(ink(color))
+        radius: 8.0, pad: ui.Insets.xy(14.0, 7.0), font: font(13.0, ui.FACE_SEMIBOLD), focus_for: id
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+priv fn toggle(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    v.row(key, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        body(mut v, "label", label)
+        v.spacer("gap", .Fill, fixed(1.0))
+        button(mut v, "switch", if on { "On" } else { "Off" }, if on { .Chosen } else { .Plain }, move msg)
+        v.describe_label("$label: ${if on { "on" } else { "off" }}")
+    }
+}
+
+priv const KNOB: f32 = 16.0
+
+/// A labelled slider with its value beside it.
+priv fn slider(mut v: ui.View<Msg>, key: str, label: str, shown: str, value: f64, spec: ui.kit.SliderSpec, make: |f64| -> Msg) {
+    v.col(key, ui.Box { w: fixed(spec.width), gap: 4.0 }) { mut v =>
+        v.row("top", ui.Box { align: .Center }) { mut v =>
+            soft(mut v, "label", label)
+            v.spacer("gap", .Fill, fixed(1.0))
+            text_as(mut v, "value", shown, 12.0, ui.FACE_TABULAR_MONO, CREAM)
+        }
+        let at = value.to_f32()
+        let x = (spec.width - KNOB) * ui.kit.slider_ratio(at, spec)
+        v.stack("bar", ui.Box { w: fixed(spec.width), h: fixed(24.0) }) { mut v =>
+            v.row("rail_row", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                let rail = v.style(ui.Style { bg: .Some(ink(RAISED)), radius: 3.0 })
+                v.rect("rail", ui.Box { w: .Fill, h: fixed(6.0), style: rail })
+            }
+            v.row("fill_row", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                let filled = v.style(ui.Style { bg: .Some(ink(PINK)), radius: 3.0 })
+                v.rect("fill", ui.Box { w: fixed(x + KNOB / 2.0), h: fixed(6.0), style: filled })
+            }
+            v.row("knob_row", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                v.spacer("before", fixed(x), fixed(1.0))
+                let knob = v.style(ui.Style { bg: .Some(ink(CREAM)), radius: KNOB / 2.0 })
+                v.rect("knob", ui.Box { w: fixed(KNOB), h: fixed(KNOB), style: knob })
+            }
+            let id = v.scope_id().child("action")
+            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), radius: 6.0, focus_for: id })
+            let up = make(ui.kit.slider_step_by(at, 1, spec).to_f64())
+            let down = make(ui.kit.slider_step_by(at, -1, spec).to_f64())
+            v.button_box("action", "", .Fill, .Fill, clear, up.clone())
+            v.describe_label("$label $shown")
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                if ev.kind is .Cancel { return .None }
+                let r = (ev.x - ev.rect.x - KNOB / 2.0) / (ev.rect.w - KNOB)
+                .Some(make(ui.kit.slider_from_ratio(r, spec).to_f64()))
+            })
+            v.on_key(.Left, ui.Mods {}, down.clone())
+            v.on_key(.Down, ui.Mods {}, down)
+            v.on_key(.Right, ui.Mods {}, up.clone())
+            v.on_key(.Up, ui.Mods {}, up)
+        }
+    }
+}
+
+priv fn entry(mut v: ui.View<Msg>, key: str, label: str, example: str, value: str, w: f32, make: |move str| -> Msg) {
+    v.col(key, ui.Box { w: fixed(w), gap: 4.0 }) { mut v =>
+        soft(mut v, "label", label)
+        let id = v.scope_id().child("field")
+        let st = v.style(ui.Style {
+            pad: ui.Insets.xy(10.0, 7.0), radius: 8.0, focus_for: id, bg: .Some(ink(NIGHT)), color: .Some(ink(CREAM))
+            border_w: 1.0, border: .Some(ink(EDGE)), caret_ink: .Some(ink(PINK)), font: font(13.0, ui.FACE_REGULAR)
+        })
+        v.field("field", example, value, ui.FieldSpec { style: st }, make)
+        v.describe_label(label)
+    }
+}
+
+/// `x` with this many decimals, for display.
+pub fn shown(x: f64, decimals: u64) -> str {
+    let scale: f64 = if decimals == 0 { 1.0 } else if decimals == 1 { 10.0 } else { 100.0 }
+    let n = std.f64.round(std.f64.abs(x) * scale).to_u64()
+    let sign = if x < 0.0 && n > 0 { "-" } else { "" }
+    if decimals == 0 { return "$sign$n" }
+    let part = n % scale.to_u64()
+    "$sign${n / scale.to_u64()}.${if decimals > 1 && part < 10 { "0" } else { "" }}$part"
+}

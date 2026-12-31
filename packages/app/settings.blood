@@ -1,0 +1,33 @@
+/// What is remembered between rydes, as JSON in Application Support.
+namespace app
+
+@derive(std.Json)
+pub struct Settings {
+    pub ride: ride.Config = ride.Config {}
+    pub video: rp.VideoProfile = rp.VideoProfile {}
+    pub host: str = ""
+    pub account_id: str = ""
+    pub passcode: str = ""
+    pub paired: Option<rp.Paired> = .None
+    /// The bike to connect to by itself.
+    pub bike: str = ""
+    pub lean_center: f64 = 0.0
+    pub webcam: bool = false
+}
+
+priv fn folder() -> str needs { std.sys.Env } {
+    // Lets a second copy run with its own settings.
+    if std.sys.Env.var("LEONIDARYDER_HOME") is .Some(p) { return p }
+    "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/LeonidaRyder"
+}
+
+pub fn Settings.load() -> Settings needs { std.sys.Env, std.sys.Fs } {
+    try { std.json.decode<Settings>(std.sys.Fs.read_text("${folder()}/settings.json")?)? } catch { _ => Settings {} }
+}
+
+/// False if it could not be written. The folder is private to the user: the file holds the PS5 keys.
+pub fn Settings.save(s: Settings) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = folder()
+    let _ = try { std.sys.Fs.create_dir_mode(dir, 0o700)? } catch { _ => {} }
+    try { std.sys.Fs.write_atomic("$dir/settings.json", std.bytes.of_str(std.json.encode(s)))?; true } catch { _ => false }
+}

@@ -1,0 +1,87 @@
+namespace app
+
+fn after(mut s: App, ms: u64) { for _ in 0..(ms / 8) { s.advance(8.0) } }
+
+test "app: simulated pedalling, leaning and sprinting reach the controller" {
+    let s = App {}
+    s.on(.Pick { preset: .Cruise })
+    s.on(.Turn { dial: .Lean, to: 20.0 })
+    after(mut s, 1000)
+    assert s.pad.r2 > 60 && s.pad.left_x > 20000 && !s.pad.pressed(pad.CROSS)
+    s.on(.Pick { preset: .Sprint })
+    let taps: u64 = 0
+    let was = false
+    for _ in 0..250u64 {
+        s.advance(8.0)
+        let down = s.pad.pressed(pad.CROSS)
+        if down && !was { taps += 1 }
+        was = down
+    }
+    assert taps >= 12 && taps <= 16
+    s.on(.Pick { preset: .Stop })
+    after(mut s, 100)
+    assert s.pad.r2 == 0 && !s.pad.pressed(pad.CROSS)
+}
+
+test "app: keyboard and controller add to the bike" {
+    let s = App {}
+    s.on(.Pick { preset: .Fast })
+    s.hands = pad.merge(from_keys({ code => code == 0x12 || code == 0x1A }), from_gamepad(mac.Gamepad { buttons: pad.L1, right_y: 1.0, left_x: 0.05 }))
+    after(mut s, 1000)
+    assert s.pad.pressed(pad.OPTIONS) && s.pad.pressed(pad.L1) && s.pad.r2 > 200
+    assert s.pad.left_y < -32000 && s.pad.right_y < -32000 && s.pad.left_x == 0
+}
+
+test "app: the webcam pose becomes a lean, by shoulders or by eyes" {
+    let still = mac.Landmarks { left_shoulder: [0.7, 0.4, 0.9], right_shoulder: [0.3, 0.4, 0.9], head: [0.5, 0.7, 0.9], aspect: 1.5 }
+    let right = mac.Landmarks { head: [0.4, 0.7, 0.9], ..still }
+    if pose_of(still) is .Some(p) { assert std.f64.abs(ride.pose_angle(p, 1.5)) < 0.01 } else { assert false }
+    if pose_of(right) is .Some(p) { assert ride.pose_angle(p, 1.5) > 10.0 } else { assert false }
+    // Only a face, head tipped to the ryder's right: that eye, left in the picture, is lower.
+    let face = mac.Landmarks { eye_a: [0.45, 0.5, 0.9], eye_b: [0.55, 0.55, 0.9], aspect: 1.5 }
+    if pose_of(face) is .Some(p) { assert ride.pose_angle(p, 1.5) > 5.0 } else { assert false }
+    assert pose_of(mac.Landmarks {}) is .None
+}
+
+test "app: pairing explains what is missing and starting needs a pairing" {
+    let s = App {}
+    s.on(.Pair)
+    assert s.jobs.is_empty() && s.trouble.contains("address")
+    s.on(.Host { text: " 192.168.1.9 " })
+    s.on(.Account { text: "nonsense!" })
+    s.on(.Pair)
+    assert s.jobs.is_empty() && s.trouble.contains("Account ID")
+    s.on(.Account { text: "1234567890123456789" })
+    s.on(.Pin { text: "1234" })
+    s.on(.Pair)
+    assert s.jobs.is_empty() && s.trouble.contains("PIN")
+    s.on(.Pin { text: "12345678" })
+    s.on(.Pair)
+    assert s.jobs.len() == 1 && s.busy && s.settings.host == "192.168.1.9"
+    s.hear(.Paired { paired: rp.Paired { name: "PS5", mac: "00", regist_key: "aa", rp_key: "bb" } })
+    s.hear(.Done)
+    s.on(.Start)
+    assert s.playing && s.jobs.len() == 2
+    s.on(.Start)
+    assert s.jobs.len() == 2
+    s.hear(.Trouble { text: "gone" })
+    s.hear(.Done)
+    assert !s.playing && s.trouble == "gone"
+}
+
+test "app: settings survive the round trip" {
+    let s = Settings { host: "10.0.0.2", paired: .Some(rp.Paired { name: "PS5", mac: "00", regist_key: "aa", rp_key: "bb" }) }
+    s.ride.drive.tap_max_hz = 9.5
+    s.ride.lean.invert = true
+    s.video.codec = .H264
+    let back = std.json.decode<Settings>(std.json.encode(s)) catch { _ => Settings {} }
+    assert back.ride == s.ride && back.video == s.video && back.host == "10.0.0.2" && back.paired is .Some(_)
+    // Files from another version may lack fields.
+    let old = std.json.decode<Settings>("{\"host\":\"a\"}") catch { _ => Settings {} }
+    assert old.host == "a" && old.ride == ride.Config {}
+}
+
+test "app: every number is shown properly" {
+    assert shown(12.345, 1) == "12.3" && shown(0.05, 2) == "0.05" && shown(-0.5, 2) == "-0.50" && shown(-0.001, 1) == "0.0" && shown(7.6, 0) == "8"
+    assert clock(125000.0) == "2:05"
+}

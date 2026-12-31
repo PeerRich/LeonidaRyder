@@ -1,0 +1,81 @@
+/// The drawing of the controller that shows what the PS5 is being told.
+namespace app
+
+priv fn stroke(rgb: u32, width: f32) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width, ink: ink(rgb), caps: ui.CAP_ROUND } }
+
+/// Maps the drawing's own 560 by 300 space onto the canvas.
+priv struct Sheet { x: f32, y: f32, scale: f32 }
+
+priv fn Sheet.at(s: Sheet, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(s.x + x * s.scale, s.y + y * s.scale) }
+
+priv fn Sheet.line(s: Sheet, mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, rgb: u32, width: f32) {
+    c.line(s.at(x0, y0), s.at(x1, y1), stroke(rgb, width * s.scale))
+}
+
+priv fn Sheet.dot(s: Sheet, mut c: ui.canvas.Ctx, x: f32, y: f32, rgb: u32, size: f32) { s.line(mut c, x - 0.05, y, x + 0.05, y, rgb, size) }
+
+priv fn Sheet.ring(s: Sheet, mut c: ui.canvas.Ctx, x: f32, y: f32, radius: f32, rgb: u32, width: f32) {
+    c.arc(s.at(x, y), radius * s.scale, 0.0, 6.2831855, stroke(rgb, width * s.scale))
+}
+
+priv fn Sheet.button(s: Sheet, mut c: ui.canvas.Ctx, x: f32, y: f32, down: bool) -> u32 {
+    s.dot(mut c, x, y, if down { PINK } else { NIGHT }, if down { 38.0 } else { 32.0 })
+    if down { NIGHT } else { SOFT }
+}
+
+priv fn Sheet.stick(s: Sheet, mut c: ui.canvas.Ctx, x: f32, y: f32, sx: i16, sy: i16, down: bool) {
+    s.dot(mut c, x, y, NIGHT, 74.0)
+    let dx = sx.to_f32() / 32767.0 * 20.0
+    let dy = sy.to_f32() / 32767.0 * 20.0
+    let live = sx != 0 || sy != 0 || down
+    if live { s.line(mut c, x, y, x + dx, y + dy, PINK_LIGHT, 5.0) }
+    s.dot(mut c, x + dx, y + dy, if live { PINK } else { EDGE }, 42.0)
+}
+
+priv fn Sheet.trigger(s: Sheet, mut c: ui.canvas.Ctx, x: f32, value: u8) {
+    s.line(mut c, x, 14.0, x + 110.0, 14.0, NIGHT, 16.0)
+    if value > 0 { s.line(mut c, x, 14.0, x + 110.0 * value.to_f32() / 255.0, 14.0, PINK, 16.0) }
+}
+
+priv fn paint_pad(mut c: ui.canvas.Ctx, s: Sheet, p: pad.State) {
+    s.trigger(mut c, 70.0, p.l2)
+    s.trigger(mut c, 380.0, p.r2)
+    s.line(mut c, 85.0, 40.0, 165.0, 40.0, if p.pressed(pad.L1) { PINK } else { EDGE }, 10.0)
+    s.line(mut c, 395.0, 40.0, 475.0, 40.0, if p.pressed(pad.R1) { PINK } else { EDGE }, 10.0)
+    // Body and grips
+    s.line(mut c, 132.0, 130.0, 428.0, 130.0, RAISED, 160.0)
+    s.line(mut c, 104.0, 140.0, 78.0, 246.0, RAISED, 82.0)
+    s.line(mut c, 456.0, 140.0, 482.0, 246.0, RAISED, 82.0)
+    s.line(mut c, 222.0, 90.0, 338.0, 90.0, if p.pressed(pad.TOUCHPAD) { PINK } else { EDGE }, 48.0)
+    s.line(mut c, 183.0, 68.0, 183.0, 78.0, if p.pressed(pad.CREATE) { PINK } else { SOFT }, 7.0)
+    s.line(mut c, 377.0, 68.0, 377.0, 78.0, if p.pressed(pad.OPTIONS) { PINK } else { SOFT }, 7.0)
+    s.dot(mut c, 280.0, 164.0, if p.pressed(pad.PS) { PINK } else { SOFT }, 14.0)
+    // D-pad
+    let arrows: [(u32, f32, f32); 4] = [(pad.UP, 0.0, -1.0), (pad.DOWN, 0.0, 1.0), (pad.LEFT, -1.0, 0.0), (pad.RIGHT, 1.0, 0.0)]
+    for d in arrows {
+        let x: f32 = 120.0 + d.1 * 16.0
+        let y: f32 = 112.0 + d.2 * 16.0
+        s.line(mut c, x, y, x + d.1 * 11.0, y + d.2 * 11.0, if p.pressed(d.0) { PINK } else { NIGHT }, 15.0)
+    }
+    // Triangle, circle, cross, square
+    let t = s.button(mut c, 440.0, 76.0, p.pressed(pad.TRIANGLE))
+    s.line(mut c, 440.0, 69.0, 433.0, 81.0, t, 2.5)
+    s.line(mut c, 433.0, 81.0, 447.0, 81.0, t, 2.5)
+    s.line(mut c, 447.0, 81.0, 440.0, 69.0, t, 2.5)
+    let o = s.button(mut c, 476.0, 112.0, p.pressed(pad.CIRCLE))
+    s.ring(mut c, 476.0, 112.0, 7.0, o, 2.5)
+    let x = s.button(mut c, 440.0, 148.0, p.pressed(pad.CROSS))
+    s.line(mut c, 434.0, 142.0, 446.0, 154.0, x, 2.5)
+    s.line(mut c, 446.0, 142.0, 434.0, 154.0, x, 2.5)
+    let q = s.button(mut c, 404.0, 112.0, p.pressed(pad.SQUARE))
+    s.line(mut c, 398.0, 106.0, 410.0, 106.0, q, 2.5)
+    s.line(mut c, 410.0, 106.0, 410.0, 118.0, q, 2.5)
+    s.line(mut c, 410.0, 118.0, 398.0, 118.0, q, 2.5)
+    s.line(mut c, 398.0, 118.0, 398.0, 106.0, q, 2.5)
+    s.stick(mut c, 200.0, 186.0, p.left_x, p.left_y, p.pressed(pad.L3))
+    s.stick(mut c, 360.0, 186.0, p.right_x, p.right_y, p.pressed(pad.R3))
+}
+
+priv fn pad_drawing(mut v: ui.View<Msg>, key: str, p: pad.State, w: f32) {
+    v.canvas(key, ui.Size { w, h: w * 300.0 / 560.0 }, |mut c, _t| paint_pad(mut c, Sheet { x: 0.0, y: 0.0, scale: w / 560.0 }, p))
+}

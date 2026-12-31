@@ -1,0 +1,421 @@
+/// The pages. Everything here only reads the state.
+namespace app
+
+priv const SCREEN: u32 = 1
+priv const PREVIEW: u32 = 2
+
+priv fn dial(mut v: ui.View<Msg>, s: App, d: Dial, label: str, unit: str, lo: f32, hi: f32, step: f32, w: f32) {
+    let value = s.dial(d)
+    let digits: u64 = if step < 0.1 { 2 } else if step < 1.0 { 1 } else { 0 }
+    let spec = ui.kit.SliderSpec { min: lo, max: hi, step, width: w }
+    slider(mut v, std.text.show(d), label, if unit == "°" || unit == "×" { "${shown(value, digits)}$unit" } else if unit.is_empty() { shown(value, digits) } else { "${shown(value, digits)} $unit" }, value, spec) { x => Msg.Turn { dial: d, to: x } }
+}
+
+priv fn stat(mut v: ui.View<Msg>, key: str, label: str, value: str, unit: str) {
+    let st = v.style(ui.Style { bg: .Some(ink(PANEL)), radius: 12.0 })
+    v.col(key, ui.Box { gap: 2.0, pad: ui.Insets.xy(16.0, 12.0), style: st }) { mut v =>
+        soft(mut v, "label", label)
+        v.row("line", ui.Box { gap: 6.0, align: .Baseline }) { mut v =>
+            text_as(mut v, "value", value, 30.0, ui.FACE_TABULAR_MONO, CREAM)
+            soft(mut v, "unit", unit)
+        }
+    }
+}
+
+priv fn clock(ms: f64) -> str {
+    let t = (ms / 1000.0).to_u64()
+    let sec = t % 60
+    "${t / 60}:${if sec < 10 { "0" } else { "" }}$sec"
+}
+
+priv fn stats(mut v: ui.View<Msg>, s: App) {
+    v.row("stats", ui.Box { gap: 12.0 }) { mut v =>
+        stat(mut v, "cadence", "Cadence", shown(s.cadence(), 0), "rpm")
+        stat(mut v, "speed", "Speed", shown(s.speed(), 1), "km/h")
+        stat(mut v, "distance", "Distance", shown(s.distance_m / 1000.0, 2), "km")
+        stat(mut v, "time", "Ryding", clock(s.moving_ms), "min")
+        if s.link.telemetry.latest.heart_bpm is .Some(b) && !s.simulate { stat(mut v, "heart", "Heart", "$b", "bpm") }
+        if s.link.telemetry.latest.power_w is .Some(p) && !s.simulate { stat(mut v, "power", "Power", shown(p, 0), "W") }
+    }
+}
+
+priv fn readout(mut v: ui.View<Msg>, key: str, label: str, value: str, hot: bool) {
+    v.col(key, ui.Box { gap: 1.0 }) { mut v =>
+        soft(mut v, "label", label)
+        text_as(mut v, "value", value, 16.0, ui.FACE_TABULAR_MONO, if hot { PINK_LIGHT } else { CREAM })
+    }
+}
+
+priv fn percent(x: u8) -> str { "${shown(x.to_f64() / 2.55, 0)} %" }
+
+priv fn sticks(mut v: ui.View<Msg>, s: App) {
+    v.row("numbers", ui.Box { gap: 12.0 }) { mut v =>
+        readout(mut v, "l2", "L2 brake", percent(s.pad.l2), s.pad.l2 > 0)
+        readout(mut v, "r2", "R2 throttle", percent(s.pad.r2), s.pad.r2 > 0)
+        readout(mut v, "x", "Left stick X", shown(s.pad.left_x.to_f64() / 32767.0, 2), s.pad.left_x != 0)
+        readout(mut v, "y", "Left stick Y", shown(s.pad.left_y.to_f64() / 32767.0, 2), s.pad.left_y != 0)
+        readout(mut v, "taps", "Cross taps", "${shown(s.ryde.out.tap_hz, 1)} Hz", s.ryde.out.tap_hz > 0.0)
+    }
+}
+
+priv fn messages(mut v: ui.View<Msg>, s: App) {
+    if !s.trouble.is_empty() { text_as(mut v, "trouble", s.trouble, 13.0, ui.FACE_MEDIUM, PINK_LIGHT) }
+    if !s.status.is_empty() { text_as(mut v, "status", s.status, 13.0, ui.FACE_MEDIUM, MINT) }
+}
+
+priv fn ryde_page(mut v: ui.View<Msg>, s: App, w: f32) {
+    v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        title(mut v, "title", "Ryde")
+        v.spacer("gap", .Fill, fixed(1.0))
+        button(mut v, "sim", "Simulation", if s.simulate { .Chosen } else { .Plain }, .Simulate { on: true })
+        button(mut v, "bike", "Bike", if s.simulate { .Plain } else { .Chosen }, .Simulate { on: false })
+        button(mut v, "start", "Start Ryde", .Main, .Start)
+    }
+    messages(mut v, s)
+    stats(mut v, s)
+    v.row("main", ui.Box { gap: 12.0 }) { mut v =>
+        let side: f32 = 300.0
+        if s.simulate {
+            panel(mut v, "simulation", "Simulated bike", fixed(side)) { mut v =>
+                v.row("presets", ui.Box { gap: 6.0 }) { mut v =>
+                    for p in ride.PRESETS {
+                        let on = p.0.values() == (s.sim_cadence, s.sim_speed)
+                        button(mut v, p.1, p.1, if on { .Chosen } else { .Plain }, .Pick { preset: p.0 })
+                    }
+                }
+                dial(mut v, s, .Cadence, "Cadence", "rpm", 0.0, 130.0, 1.0, side - 32.0)
+                dial(mut v, s, .Speed, "Speed", "km/h", 0.0, 50.0, 0.5, side - 32.0)
+                if s.camera == mac.CAMERA_ON { soft(mut v, "cam", "The webcam is steering.") } else { dial(mut v, s, .Lean, "Lean", "°", -30.0, 30.0, 1.0, side - 32.0) }
+            }
+        } else {
+            panel(mut v, "real", "Your bike", fixed(side)) { mut v =>
+                if s.link.connected() is .Some(i) { body(mut v, "name", s.link.devices[i].name) } else {
+                    body(mut v, "none", "No bike connected.")
+                    button(mut v, "find", "Find a bike", .Plain, .Go { page: .Bike })
+                }
+                body(mut v, "lean", if s.ryde.lean.tracking() { "Lean ${shown(s.ryde.lean.degrees(), 0)}°" } else { "Steering is centred: nobody in view of the webcam." })
+                button(mut v, "center", "Calibrate Center", .Plain, .Center)
+            }
+        }
+        panel(mut v, "controller", "Sent to the PS5", .Fill) { mut v =>
+            v.row("middle", ui.Box { justify: .Center }) { mut v => pad_drawing(mut v, "pad", s.pad, std.f32.clamp(w - side - 60.0, 200.0, 540.0)) }
+            sticks(mut v, s)
+        }
+    }
+    panel(mut v, "keys", "Keyboard for menus and everything the bike has no button for", .Fill) { mut v =>
+        for row in 0..3u64 {
+            v.row_ix(row, ui.Box { gap: 8.0 }) { mut v =>
+                for i in 0..4u64 {
+                    let k = KEY_HELP[row * 4 + i]
+                    v.row_ix(i, ui.Box { gap: 8.0 }) { mut v =>
+                        text_as(mut v, "k", k.0, 12.0, ui.FACE_SEMIBOLD, CREAM)
+                        soft(mut v, "b", k.1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn radio_text(state: i64) -> str {
+    match state { 0 => "Bluetooth is off for this app until you search.", 2 => "This Mac has no Bluetooth LE.", 3 => "Allow Bluetooth for LeonidaRyder in System Settings, Privacy & Security.", 4 => "Bluetooth is turned off.", 5 => "", _ => "Bluetooth is starting." }
+}
+
+priv fn device_row(mut v: ui.View<Msg>, d: ble.Device) {
+    v.row_ix(d.id.to_u64(), ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.col("what", ui.Box { gap: 2.0 }) { mut v =>
+            body(mut v, "name", if d.name.is_empty() { "Unnamed device" } else { d.name })
+            soft(mut v, "about", "${d.rssi} dBm  ${d.services}")
+        }
+        if d.connected { button(mut v, "leave", "Disconnect", .Plain, .Leave { device: d.id }) } else { button(mut v, "join", "Connect", if d.promising() { .Main } else { .Plain }, .Connect { device: d.id }) }
+    }
+}
+
+priv fn devices(mut v: ui.View<Msg>, s: App, all: bool) {
+    let any = false
+    for d in s.link.devices { if all || d.connected || d.promising() { any = true; device_row(mut v, d) } }
+    if !any { soft(mut v, "none", if s.scanning { "Searching. Pedal a little to wake the bike up." } else { "Nothing found yet." }) }
+}
+
+priv fn scan_button(mut v: ui.View<Msg>, s: App) { button(mut v, "scan", if s.scanning { "Stop searching" } else { "Search" }, if s.scanning { .Plain } else { .Main }, .Scan) }
+
+priv fn bike_page(mut v: ui.View<Msg>, s: App) {
+    v.row("head", ui.Box { align: .Center }) { mut v =>
+        title(mut v, "title", "Bike")
+        v.spacer("gap", .Fill, fixed(1.0))
+        scan_button(mut v, s)
+    }
+    let radio = radio_text(s.link.radio)
+    if !radio.is_empty() { soft(mut v, "radio", radio) }
+    panel(mut v, "found", "Bikes and sensors", .Fill) { mut v => devices(mut v, s, false) }
+    soft(mut v, "hint", "Close FitShow and other bike apps first: most bikes talk to one app at a time.")
+    stats(mut v, s)
+}
+
+priv fn lean_bar(mut v: ui.View<Msg>, key: str, label: str, value: f32, w: f32, rgb: u32) {
+    v.col(key, ui.Box { w: fixed(w), gap: 4.0 }) { mut v =>
+        soft(mut v, "label", label)
+        v.canvas("bar", ui.Size { w, h: 14.0 }, |mut c, _t| {
+            let half = w / 2.0
+            c.line(ui.canvas.Pt.new(8.0, 7.0), ui.canvas.Pt.new(w - 8.0, 7.0), stroke(RAISED, 10.0))
+            let x = half + std.f32.clamp(value, -1.0, 1.0) * (half - 8.0)
+            c.line(ui.canvas.Pt.new(half, 7.0), ui.canvas.Pt.new(x, 7.0), stroke(rgb, 10.0))
+            c.line(ui.canvas.Pt.new(half, 1.0), ui.canvas.Pt.new(half, 13.0), stroke(CREAM, 2.0))
+        })
+    }
+}
+
+priv fn camera_text(state: i32) -> str {
+    match state { 1 => "Asking for the webcam.", 2 => "Allow the camera for LeonidaRyder in System Settings, Privacy & Security.", 3 => "No webcam found.", 4 => "", _ => "The webcam is off. Pictures are used on this Mac only and never saved." }
+}
+
+priv fn lean_page(mut v: ui.View<Msg>, s: App) {
+    v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        title(mut v, "title", "Lean")
+        v.spacer("gap", .Fill, fixed(1.0))
+        button(mut v, "cam", if s.settings.webcam { "Turn webcam off" } else { "Turn webcam on" }, .Plain, .Webcam)
+        button(mut v, "center", "Calibrate Center", .Main, .Center)
+    }
+    v.row("main", ui.Box { gap: 12.0 }) { mut v =>
+        let side: f32 = 352.0
+        panel(mut v, "view", "Webcam", fixed(side)) { mut v =>
+            if s.camera == mac.CAMERA_ON {
+                if ui.ExternalSlot.new(PREVIEW) is .Some(slot) { v.image("preview", ui.Size { w: 320.0, h: 320.0 / std.f64.max(s.landmarks.aspect, 1.0).to_f32() }, ui.ImageId.external(slot)) }
+            } else { soft(mut v, "state", camera_text(s.camera)) }
+            let lean = s.ryde.lean.degrees()
+            lean_bar(mut v, "lean", if s.ryde.lean.tracking() { "Detected lean  ${shown(lean, 1)}°" } else { "Nobody in view" }, (lean / 30.0).to_f32(), 320.0, SOFT)
+            lean_bar(mut v, "steer", "Steering  ${shown(s.ryde.lean.steer, 2)}", s.ryde.lean.steer.to_f32(), 320.0, PINK)
+        }
+        panel(mut v, "tune", "Steering", .Fill) { mut v =>
+            dial(mut v, s, .Deadzone, "Dead zone", "°", 0.0, 15.0, 0.5, 340.0)
+            dial(mut v, s, .FullLean, "Lean for full steering", "°", 5.0, 45.0, 1.0, 340.0)
+            dial(mut v, s, .Sensitivity, "Sensitivity", "×", 0.2, 3.0, 0.05, 340.0)
+            dial(mut v, s, .LeanCurve, "Curve (higher is gentler near the middle)", "", 0.5, 3.0, 0.05, 340.0)
+            dial(mut v, s, .Smoothing, "Smoothing", "ms", 0.0, 400.0, 10.0, 340.0)
+            toggle(mut v, "invert", "Invert steering", s.settings.ride.lean.invert, .Invert)
+        }
+    }
+    soft(mut v, "how", "Sit the way you ryde, look at the screen, then press Calibrate Center. G does the same while you ryde.")
+}
+
+priv fn console_page(mut v: ui.View<Msg>, s: App) {
+    v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        title(mut v, "title", "PS5")
+        v.spacer("gap", .Fill, fixed(1.0))
+        if s.settings.paired is .Some(_) { button(mut v, "wake", "Wake PS5", .Plain, .Wake) }
+        button(mut v, "search", "Search", .Plain, .Search)
+    }
+    messages(mut v, s)
+    v.row("main", ui.Box { gap: 12.0 }) { mut v =>
+        panel(mut v, "pair", if s.settings.paired is .Some(_) { "Paired" } else { "Pair with your PS5" }, .Fill) { mut v =>
+            for i in 0..s.consoles.len() {
+                let c = s.consoles[i]
+                v.row_ix(i, ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    v.col("what", ui.Box { gap: 2.0 }) { mut v =>
+                        body(mut v, "name", c.name)
+                        soft(mut v, "state", "${c.ip}  ${if c.resting { "in rest mode" } else if c.game.is_empty() { "on" } else { c.game }}")
+                    }
+                    button(mut v, "use", "Use this one", if c.ip == s.settings.host { .Chosen } else { .Plain }, .Choose { ip: c.ip.clone() })
+                }
+            }
+            entry(mut v, "host", "PS5 address", "Search, or type it: 192.168.1.20", s.settings.host, 340.0) { move t => Msg.Host { text: t } }
+            if s.settings.paired is .Some(p) {
+                body(mut v, "paired", "This Mac is paired with ${p.name}.")
+                button(mut v, "forget", "Forget this pairing", .Plain, .Forget)
+            } else {
+                entry(mut v, "account", "PSN Account ID (not your online ID)", "Such as 1a2B3c4D5e8=", s.settings.account_id, 340.0) { move t => Msg.Account { text: t } }
+                entry(mut v, "pin", "PIN from Settings, System, Remote Play, Link Device", "8 digits", s.pin, 340.0) { move t => Msg.Pin { text: t } }
+                button(mut v, "go", if s.busy { "Working…" } else { "Pair" }, .Main, .Pair)
+            }
+        }
+        panel(mut v, "stream", "Picture", fixed(372.0)) { mut v =>
+            body(mut v, "size", "${s.settings.video.width} × ${s.settings.video.height}, ${s.settings.video.fps} frames per second")
+            dial(mut v, s, .Bitrate, "Bitrate", "Mbit/s", 2.0, 30.0, 1.0, 340.0)
+            toggle(mut v, "codec", "H.265 (off uses H.264)", s.settings.video.codec is .H265, .Codec)
+            entry(mut v, "code", "Login passcode, if your PS5 account has one", "None", s.settings.passcode, 340.0) { move t => Msg.Passcode { text: t } }
+        }
+    }
+}
+
+priv fn tuning_page(mut v: ui.View<Msg>, s: App) {
+    v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        title(mut v, "title", "Tuning")
+        v.spacer("gap", .Fill, fixed(1.0))
+        button(mut v, "reset", "Reset to defaults", .Plain, .ResetTuning)
+    }
+    v.row("follow", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        body(mut v, "label", "Throttle follows")
+        for m in [(ride.Metric.Auto, "Whichever is higher"), (ride.Metric.Cadence, "Cadence"), (ride.Metric.Speed, "Speed")] {
+            button(mut v, m.1, m.1, if s.settings.ride.drive.metric == m.0 { .Chosen } else { .Plain }, .Metric { metric: m.0 })
+        }
+    }
+    let w: f32 = 270.0
+    v.row("main", ui.Box { gap: 12.0 }) { mut v =>
+        panel(mut v, "cadence", "Cadence", .Fill) { mut v =>
+            dial(mut v, s, .CadenceStart, "Throttle starts", "rpm", 0.0, 60.0, 1.0, w)
+            dial(mut v, s, .CadenceFull, "Full throttle", "rpm", 20.0, 130.0, 1.0, w)
+            dial(mut v, s, .CadenceSprint, "Sprint starts", "rpm", 30.0, 150.0, 1.0, w)
+            dial(mut v, s, .CadenceMax, "Fastest taps", "rpm", 40.0, 180.0, 1.0, w)
+        }
+        panel(mut v, "speed", "Speed", .Fill) { mut v =>
+            dial(mut v, s, .SpeedStart, "Throttle starts", "km/h", 0.0, 20.0, 0.5, w)
+            dial(mut v, s, .SpeedFull, "Full throttle", "km/h", 5.0, 50.0, 0.5, w)
+            dial(mut v, s, .SpeedSprint, "Sprint starts", "km/h", 5.0, 60.0, 0.5, w)
+            dial(mut v, s, .SpeedMax, "Fastest taps", "km/h", 10.0, 80.0, 0.5, w)
+        }
+        panel(mut v, "throttle", "Throttle and brake", .Fill) { mut v =>
+            dial(mut v, s, .ThrottleMin, "R2 at the first pedal stroke", "", 0.0, 1.0, 0.05, w)
+            dial(mut v, s, .ThrottleCurve, "R2 curve", "", 0.3, 3.0, 0.05, w)
+            toggle(mut v, "brake", "Brake when you stop pedalling", s.settings.ride.drive.auto_brake, .AutoBrake)
+            dial(mut v, s, .BrakeStrength, "Brake strength", "", 0.0, 1.0, 0.05, w)
+            dial(mut v, s, .BrakeDelay, "Brake after", "ms", 0.0, 2000.0, 50.0, w)
+        }
+    }
+    panel(mut v, "sprint", "Sprint: how fast Cross is tapped", .Fill) { mut v =>
+        v.row("dials", ui.Box { gap: 24.0 }) { mut v =>
+            dial(mut v, s, .TapMin, "Slowest", "Hz", 1.0, 10.0, 0.5, w)
+            dial(mut v, s, .TapMax, "Fastest", "Hz", 2.0, 15.0, 0.5, w)
+            dial(mut v, s, .TapCurve, "Curve", "", 0.3, 3.0, 0.05, w)
+        }
+    }
+}
+
+priv fn property_text(p: u64) -> str {
+    let out: Vec<str> = []
+    if p & ble.CAN_READ != 0 { out.push("read") }
+    if p & (ble.CAN_WRITE | ble.CAN_WRITE_FAST) != 0 { out.push("write") }
+    if p & ble.CAN_NOTIFY != 0 { out.push("notify") }
+    if p & ble.CAN_INDICATE != 0 { out.push("indicate") }
+    std.text.join(out, ", ")
+}
+
+priv fn debug_page(mut v: ui.View<Msg>, s: App, tall: f32) {
+    v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        title(mut v, "title", "Bluetooth debug")
+        v.spacer("gap", .Fill, fixed(1.0))
+        scan_button(mut v, s)
+    }
+    let radio = radio_text(s.link.radio)
+    if !radio.is_empty() { soft(mut v, "radio", radio) }
+    let h = std.f32.max(tall - 250.0, 220.0)
+    v.row("main", ui.Box { gap: 12.0 }) { mut v =>
+        panel(mut v, "devices", "Devices (${s.link.devices.len()})", fixed(330.0)) { mut v =>
+            v.scroll("list", ui.Box { h: fixed(h), gap: 10.0 }) { mut v => devices(mut v, s, true) }
+        }
+        v.col("right", ui.Box { gap: 12.0 }) { mut v =>
+            panel(mut v, "values", "Services and characteristics", .Fill) { mut v =>
+                v.scroll("list", ui.Box { h: fixed(h * 0.45), gap: 8.0 }) { mut v =>
+                    if s.link.values.is_empty() { soft(mut v, "none", "Connect to a device to see what it offers.") }
+                    for c in s.link.values {
+                        v.row_ix(c.id.to_u64(), ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                            v.col("what", ui.Box { gap: 2.0 }) { mut v =>
+                                text_as(mut v, "id", "${c.service} / ${c.uuid}  ${property_text(c.properties)}", 12.0, ui.FACE_MONO, CREAM)
+                                text_as(mut v, "last", "${c.count}×  ${c.last}", 12.0, ui.FACE_MONO, SOFT)
+                            }
+                            if c.properties & ble.CAN_READ != 0 { button(mut v, "read", "Read", .Plain, .Read { value: c.id }) }
+                            if c.properties & (ble.CAN_NOTIFY | ble.CAN_INDICATE) != 0 { button(mut v, "notify", if c.notifying { "Mute" } else { "Listen" }, if c.notifying { .Chosen } else { .Plain }, .Subscribe { value: c.id, on: !c.notifying }) }
+                        }
+                    }
+                }
+            }
+            panel(mut v, "log", "Live notifications, newest first", .Fill) { mut v =>
+                v.scroll("list", ui.Box { h: fixed(h * 0.55 - 100.0), gap: 3.0 }) { mut v =>
+                    let n = s.link.log.len()
+                    if n == 0 { soft(mut v, "none", "Nothing yet.") }
+                    for i in 0..std.num.min<u64>(n, 60) {
+                        if s.link.log.get(n - 1 - i) is .Some(line) { text_as(mut v, "l$i", line, 12.0, ui.FACE_MONO, SOFT) }
+                    }
+                }
+                button(mut v, "clear", "Clear", .Plain, .ClearLog)
+            }
+        }
+    }
+}
+
+priv fn lamp(mut v: ui.View<Msg>, key: str, label: str, on: bool) {
+    v.row(key, ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        let dot = v.style(ui.Style { bg: .Some(ink(if on { MINT } else { EDGE })), radius: 4.0 })
+        v.rect("dot", ui.Box { w: fixed(8.0), h: fixed(8.0), style: dot })
+        soft(mut v, "label", label)
+    }
+}
+
+priv fn side_bar(mut v: ui.View<Msg>, s: App) {
+    let st = v.style(ui.Style { bg: .Some(ink(PANEL)) })
+    v.col("side", ui.Box { w: fixed(196.0), h: .Fill, gap: 6.0, pad: ui.Insets { left: 14.0, top: 46.0, right: 14.0, bottom: 18.0 }, style: st }) { mut v =>
+        text_as(mut v, "name", "LeonidaRyder", 18.0, ui.FACE_BOLD, PINK)
+        v.spacer("under", .Fill, fixed(10.0))
+        for p in PAGES {
+            let on = s.page == p.0
+            let id = v.scope_id().child(p.1)
+            let item = v.style(ui.Style {
+                bg: .Some(if on { ink(RAISED) } else { ui.Color.clear() }), hover_bg: .Some(ink(RAISED)), pressed_bg: .Some(ink(EDGE)), focus_for: id
+                color: .Some(ink(if on { CREAM } else { SOFT })), radius: 8.0, pad: ui.Insets.xy(12.0, 8.0), font: font(13.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+            })
+            v.button_box(p.1, p.1, .Fill, .Hug, item, .Go { page: p.0 })
+        }
+        v.spacer("fill", .Fill, .Fill)
+        lamp(mut v, "bike_lamp", if s.simulate { "Simulated bike" } else { "Bike" }, s.simulate || s.link.connected() is .Some(_))
+        lamp(mut v, "cam_lamp", "Webcam", s.camera == mac.CAMERA_ON)
+        lamp(mut v, "pad_lamp", "Controller", s.gamepad)
+        lamp(mut v, "ps5_lamp", "PS5 paired", s.settings.paired is .Some(_))
+    }
+}
+
+/// The game, filling the window, with the numbers on top.
+priv fn stage(mut v: ui.View<Msg>, s: App) {
+    let (w, h) = (v.width(), v.height())
+    let black = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 1.0)) })
+    v.stack("stage", ui.Box { h: .Fill, style: black }) { mut v =>
+        let wide = std.f32.min(w, h * 16.0 / 9.0)
+        v.col("picture", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if s.pictures > 0 {
+                if ui.ExternalSlot.new(SCREEN) is .Some(slot) { v.image("video", ui.Size { w: wide, h: wide * 9.0 / 16.0 }, ui.ImageId.external(slot)) }
+            } else {
+                text_as(mut v, "wait", if s.stopping { "Ending the Ryde" } else { s.status }, 18.0, ui.FACE_MEDIUM, CREAM)
+                soft(mut v, "esc", "Esc cancels")
+            }
+        }
+        if s.hud {
+            v.col("over", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(18.0) }) { mut v =>
+                v.row("line", ui.Box { gap: 16.0, align: .End, justify: .SpaceBetween }) { mut v =>
+                    let glass = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(NIGHT, 0.72)), radius: 12.0 })
+                    v.row("numbers", ui.Box { w: .Hug, gap: 22.0, pad: ui.Insets.xy(18.0, 12.0), style: glass }) { mut v =>
+                        for n in [("Cadence", shown(s.cadence(), 0)), ("km/h", shown(s.speed(), 1)), ("km", shown(s.distance_m / 1000.0, 2)), ("Ryding", clock(s.moving_ms)), ("Taps", "${shown(s.ryde.out.tap_hz, 1)} Hz")] {
+                            v.col(n.0, ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                                soft(mut v, "label", n.0)
+                                text_as(mut v, "value", n.1, 20.0, ui.FACE_TABULAR_MONO, CREAM)
+                            }
+                        }
+                    }
+                    v.col("small", ui.Box { w: .Hug, gap: 6.0, pad: ui.Insets.all(10.0), style: glass }) { mut v =>
+                        pad_drawing(mut v, "pad", s.pad, 200.0)
+                        soft(mut v, "help", "Esc ends · H hides · F full screen · G centre")
+                    }
+                }
+            }
+        }
+    }
+    v.on_key(.Escape, ui.Mods {}, .Stop)
+    for k in [(0x68u32, Msg.Hud), (0x66u32, Msg.Fullscreen), (0x67u32, Msg.Center)] { v.on_key(.Char { ch: k.0 }, ui.Mods {}, k.1.clone()) }
+}
+
+pub fn draw(s: App, mut v: ui.View<Msg>) {
+    if s.playing { stage(mut v, s); return }
+    let (w, h) = (v.width(), v.height())
+    let ground = v.style(ui.Style { bg: .Some(ink(NIGHT)) })
+    v.row("root", ui.Box { h: .Fill, style: ground }) { mut v =>
+        side_bar(mut v, s)
+        for i in 0..PAGES.len() { v.on_key(.Char { ch: 0x31 + i.to_u32() }, ui.Mods { cmd: true }, .Go { page: PAGES[i].0 }) }
+        v.scroll("page", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 24.0, top: 40.0, right: 24.0, bottom: 24.0 } }) { mut v =>
+            match s.page {
+                .Ryde => ryde_page(mut v, s, w - 244.0)
+                .Bike => bike_page(mut v, s)
+                .Lean => lean_page(mut v, s)
+                .Console => console_page(mut v, s)
+                .Tuning => tuning_page(mut v, s)
+                .Debug => debug_page(mut v, s, h)
+            }
+        }
+    }
+}

@@ -1,0 +1,242 @@
+/// The app's state and what each message does to it. No I/O here: `main` carries out `jobs` and `orders`.
+namespace app
+
+@derive(Copy, Eq, Show)
+pub enum Page { Ryde, Bike, Lean, Console, Tuning, Debug }
+
+pub enum Msg {
+    Tick
+    Go { page: Page }
+    Simulate { on: bool }
+    Pick { preset: ride.Preset }
+    Turn { dial: Dial, to: f64 }
+    AutoBrake
+    Invert
+    Metric { metric: ride.Metric }
+    ResetTuning
+    Webcam
+    Center
+    Scan
+    Connect { device: u32 }
+    Leave { device: u32 }
+    Subscribe { value: u32, on: bool }
+    Read { value: u32 }
+    ClearLog
+    Host { text: str }
+    Account { text: str }
+    Pin { text: str }
+    Passcode { text: str }
+    Search
+    Choose { ip: str }
+    Pair
+    Forget
+    Wake
+    Codec
+    Start
+    Stop
+    Hud
+    Fullscreen
+}
+
+/// The pages in the order of the side bar, opened with Command and their number.
+pub const PAGES: [(Page, str); 6] = [(Page.Ryde, "Ryde"), (Page.Bike, "Bike"), (Page.Lean, "Lean"), (Page.Console, "PS5"), (Page.Tuning, "Tuning"), (Page.Debug, "Bluetooth debug")]
+
+/// Starts on a page or with a simulated bike: `--page PS5 --preset Sprint --lean 12`.
+pub fn App.launch(mut s: App, args: [str]) {
+    for i in 1..args.len() {
+        let value = args[i]
+        if args[i - 1] == "--page" { for p in PAGES { if p.1 == value { s.page = p.0 } } }
+        if args[i - 1] == "--preset" {
+            for p in ride.PRESETS { if p.1 == value { s.simulate = true; s.on(.Pick { preset: p.0 }) } }
+        }
+        if args[i - 1] == "--lean" { s.sim_lean = std.num.parse_f64(value) ?? 0.0 }
+    }
+}
+
+/// A number the ryder can change with a slider.
+@derive(Copy, Eq, Show)
+pub enum Dial {
+    Cadence, Speed, Lean
+    CadenceStart, CadenceFull, CadenceSprint, CadenceMax, SpeedStart, SpeedFull, SpeedSprint, SpeedMax
+    ThrottleMin, ThrottleCurve, TapMin, TapMax, TapCurve, BrakeStrength, BrakeDelay
+    Deadzone, FullLean, Sensitivity, LeanCurve, Smoothing
+    Bitrate
+}
+
+pub struct App {
+    pub page: Page = .Ryde
+    pub settings: Settings = Settings {}
+    pub ryde: ride.Ryde = ride.Ryde {}
+    pub link: ble.Link = ble.Link.new("")
+    pub simulate: bool = true
+    pub sim_cadence: f64 = 0.0
+    pub sim_speed: f64 = 0.0
+    pub sim_lean: f64 = 0.0
+    /// What goes to the PS5 now.
+    pub pad: pad.State = pad.State {}
+    /// Keyboard and controller, before the bike is added.
+    pub hands: pad.State = pad.State {}
+    pub gamepad: bool = false
+    pub now_ms: u64 = 0
+    pub distance_m: f64 = 0.0
+    pub moving_ms: f64 = 0.0
+    pub camera: i32 = mac.CAMERA_OFF
+    pub landmarks: mac.Landmarks = mac.Landmarks {}
+    pub scanning: bool = false
+    pub consoles: Vec<rp.Found> = []
+    pub pin: str = ""
+    /// The worker has a job.
+    pub busy: bool = false
+    pub playing: bool = false
+    pub stopping: bool = false
+    pub status: str = ""
+    pub trouble: str = ""
+    pub hud: bool = true
+    /// Decoded pictures so far this session.
+    pub pictures: u32 = 0
+
+    pub ticked: bool = false
+    pub unsaved: bool = false
+    pub jobs: Vec<Job> = []
+    pub orders: Vec<ble.Order> = []
+}
+
+pub fn App.cadence(s: App) -> f64 { if s.simulate { s.sim_cadence } else { s.link.telemetry.cadence(s.now_ms) } }
+pub fn App.speed(s: App) -> f64 { if s.simulate { s.sim_speed } else { s.link.telemetry.speed(s.now_ms) } }
+
+pub fn App.dial(s: App, d: Dial) -> f64 {
+    let r = s.settings.ride.drive
+    let l = s.settings.ride.lean
+    match d {
+        .Cadence => s.sim_cadence, .Speed => s.sim_speed, .Lean => s.sim_lean
+        .CadenceStart => r.cadence.start, .CadenceFull => r.cadence.full, .CadenceSprint => r.cadence.sprint, .CadenceMax => r.cadence.sprint_max
+        .SpeedStart => r.speed.start, .SpeedFull => r.speed.full, .SpeedSprint => r.speed.sprint, .SpeedMax => r.speed.sprint_max
+        .ThrottleMin => r.throttle_min, .ThrottleCurve => r.throttle_curve
+        .TapMin => r.tap_min_hz, .TapMax => r.tap_max_hz, .TapCurve => r.tap_curve
+        .BrakeStrength => r.brake_strength, .BrakeDelay => r.brake_delay_ms
+        .Deadzone => l.deadzone, .FullLean => l.full, .Sensitivity => l.sensitivity, .LeanCurve => l.curve, .Smoothing => l.smoothing_ms
+        .Bitrate => s.settings.video.kbps.to_f64() / 1000.0
+    }
+}
+
+priv fn App.turn(mut s: App, d: Dial, x: f64) {
+    match d {
+        .Cadence => { s.sim_cadence = x; return }
+        .Speed => { s.sim_speed = x; return }
+        .Lean => { s.sim_lean = x; return }
+        .CadenceStart => { s.settings.ride.drive.cadence.start = x }
+        .CadenceFull => { s.settings.ride.drive.cadence.full = x }
+        .CadenceSprint => { s.settings.ride.drive.cadence.sprint = x }
+        .CadenceMax => { s.settings.ride.drive.cadence.sprint_max = x }
+        .SpeedStart => { s.settings.ride.drive.speed.start = x }
+        .SpeedFull => { s.settings.ride.drive.speed.full = x }
+        .SpeedSprint => { s.settings.ride.drive.speed.sprint = x }
+        .SpeedMax => { s.settings.ride.drive.speed.sprint_max = x }
+        .ThrottleMin => { s.settings.ride.drive.throttle_min = x }
+        .ThrottleCurve => { s.settings.ride.drive.throttle_curve = x }
+        .TapMin => { s.settings.ride.drive.tap_min_hz = x }
+        .TapMax => { s.settings.ride.drive.tap_max_hz = x }
+        .TapCurve => { s.settings.ride.drive.tap_curve = x }
+        .BrakeStrength => { s.settings.ride.drive.brake_strength = x }
+        .BrakeDelay => { s.settings.ride.drive.brake_delay_ms = x }
+        .Deadzone => { s.settings.ride.lean.deadzone = x }
+        .FullLean => { s.settings.ride.lean.full = x }
+        .Sensitivity => { s.settings.ride.lean.sensitivity = x }
+        .LeanCurve => { s.settings.ride.lean.curve = x }
+        .Smoothing => { s.settings.ride.lean.smoothing_ms = x }
+        .Bitrate => { s.settings.video.kbps = std.f64.round(x * 1000.0).to_u32() }
+    }
+    s.unsaved = true
+}
+
+/// One step of the ryde. The webcam steers when it is on; otherwise, in a simulation, the slider does.
+pub fn App.advance(mut s: App, dt_ms: f64) {
+    if s.camera == mac.CAMERA_ON {
+        s.ryde.lean.observe(pose_of(s.landmarks).map { move p => ride.pose_angle(p, s.landmarks.aspect) })
+    } else if s.simulate { s.ryde.lean.observe(.Some(s.sim_lean + s.ryde.lean.center)) }
+    let speed = s.speed()
+    let bike = s.ryde.step(s.settings.ride, s.cadence(), speed, dt_ms)
+    s.pad = pad.merge(bike, s.hands)
+    s.distance_m += speed / 3600.0 * dt_ms
+    if speed > 0.0 || s.cadence() > 0.0 { s.moving_ms += dt_ms }
+}
+
+priv fn App.ask(mut s: App, status: str, move job: Job) {
+    if s.busy { return }
+    s.busy = true
+    s.trouble = ""
+    s.status = status.clone()
+    s.jobs.push(move job)
+}
+
+priv fn App.pair(mut s: App) {
+    if s.settings.host.is_empty() { s.trouble = "Enter the PS5's address, or search for it first."; return }
+    let account = rp.parse_account_id(s.settings.account_id)
+    let pin = rp.parse_pin(s.pin)
+    if account is .Some(a) {
+        if pin is .Some(p) { s.ask("Pairing", .Pair { host: s.settings.host.clone(), account: a, pin: p }) } else { s.trouble = "The PIN is the 8 digits the PS5 shows under Link Device." }
+    } else { s.trouble = "That is not a PSN Account ID. It looks like 12 characters ending in =, or a long number." }
+}
+
+priv fn App.start(mut s: App) {
+    if s.settings.paired is .Some(p) {
+        if s.busy { return }
+        s.pictures = 0
+        s.playing = true
+        s.stopping = false
+        s.ask("Connecting", .Play { connect: rp.Connect { host: s.settings.host.clone(), paired: p.clone(), video: s.settings.video, passcode: s.settings.passcode.clone() } })
+    } else { s.page = .Console; s.trouble = "Pair with your PS5 first." }
+}
+
+pub fn App.on(mut s: App, move msg: Msg) {
+    match move msg {
+        .Tick => { s.ticked = true }
+        .Go { page } => { s.page = page }
+        .Simulate { on } => { s.simulate = on }
+        .Pick { preset } => { let (c, v) = preset.values(); s.sim_cadence = c; s.sim_speed = v }
+        .Turn { dial, to } => s.turn(dial, to)
+        .AutoBrake => { s.settings.ride.drive.auto_brake = !s.settings.ride.drive.auto_brake; s.unsaved = true }
+        .Invert => { s.settings.ride.lean.invert = !s.settings.ride.lean.invert; s.unsaved = true }
+        .Metric { metric } => { s.settings.ride.drive.metric = metric; s.unsaved = true }
+        .ResetTuning => { s.settings.ride = ride.Config {}; s.unsaved = true }
+        .Webcam => { s.settings.webcam = !s.settings.webcam; s.unsaved = true }
+        .Center => { s.ryde.lean.calibrate(); s.settings.lean_center = s.ryde.lean.center; s.unsaved = true }
+        .Scan => { s.scanning = !s.scanning }
+        .Connect { device } => {
+            for d in s.link.devices { if d.id == device { s.link.wanted = d.name.clone() } }
+            s.settings.bike = s.link.wanted.clone()
+            s.unsaved = true
+            s.simulate = false
+            s.orders.push(.Connect { device })
+        }
+        .Leave { device } => { s.link.wanted = ""; s.settings.bike = ""; s.unsaved = true; s.orders.push(.Disconnect { device }) }
+        .Subscribe { value, on } => { s.orders.push(if on { .Notify { value } } else { .Quiet { value } }) }
+        .Read { value } => { s.orders.push(.Read { value }) }
+        .ClearLog => { s.link.log.clear() }
+        .Host { text } => { s.settings.host = text.trim().clone(); s.unsaved = true }
+        .Account { text } => { s.settings.account_id = text.trim().clone(); s.unsaved = true }
+        .Pin { text } => { s.pin = text }
+        .Passcode { text } => { s.settings.passcode = text; s.unsaved = true }
+        .Search => s.ask("Searching", .Discover { host: s.settings.host.clone() })
+        .Choose { ip } => { s.settings.host = ip; s.unsaved = true }
+        .Pair => s.pair()
+        .Forget => { s.settings.paired = .None; s.unsaved = true }
+        .Wake => { if s.settings.paired is .Some(p) { s.ask("Waking the PS5", .Wake { host: s.settings.host.clone(), key: p.regist_key.clone() }) } }
+        .Codec => { s.settings.video.codec = if s.settings.video.codec is .H265 { .H264 } else { .H265 }; s.unsaved = true }
+        .Start => s.start()
+        .Stop => { s.stopping = true }
+        .Hud => { s.hud = !s.hud }
+        .Fullscreen => {}
+    }
+}
+
+/// Takes in what the worker reports.
+pub fn App.hear(mut s: App, move news: News) {
+    match move news {
+        .Status { text } => { s.status = text }
+        .Found { consoles } => { s.status = if consoles.is_empty() { "No PS5 answered." } else { "" }; s.consoles = consoles }
+        .Paired { paired } => { s.status = "Paired with ${paired.name}."; s.settings.paired = .Some(paired); s.pin = ""; s.unsaved = true }
+        .Trouble { text } => { s.trouble = text; s.status = "" }
+        .Done => { s.busy = false; if s.playing { s.playing = false; s.stopping = false; s.status = "" } }
+    }
+}

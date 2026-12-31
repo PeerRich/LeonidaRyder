@@ -1,7 +1,7 @@
 /// Just enough H.264 and H.265 parsing to know whether a frame is self-contained and which frame it refers to.
 namespace rp
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Codec { H264, H265 }
 
 @derive(Copy, Eq, Show)

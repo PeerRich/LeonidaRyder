@@ -2,11 +2,11 @@
 namespace ride
 
 /// What drives the throttle. `Auto` takes whichever of cadence and speed asks for more.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Metric { Auto, Cadence, Speed }
 
 /// Four points on one scale (rpm or km/h): throttle starts, throttle is full, sprint taps start, taps are fastest.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct Band {
     pub start: f64
     pub full: f64
@@ -14,7 +14,7 @@ pub struct Band {
     pub sprint_max: f64
 }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct DriveConfig {
     pub metric: Metric = .Auto
     pub cadence: Band = Band { start: 15.0, full: 70.0, sprint: 80.0, sprint_max: 110.0 }
