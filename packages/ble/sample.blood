@@ -1,0 +1,46 @@
+/// What one Bluetooth notification said about the bike, and the running picture built from many.
+namespace ble
+
+/// Fields the packet did not carry are `.None`; bikes often split one update over several packets.
+@derive(Copy, Eq, Show)
+pub struct Sample {
+    pub speed_kmh: Option<f64> = .None
+    pub cadence_rpm: Option<f64> = .None
+    pub power_w: Option<f64> = .None
+    pub heart_bpm: Option<u64> = .None
+    pub distance_m: Option<u64> = .None
+    pub resistance: Option<i64> = .None
+    pub energy_kcal: Option<u64> = .None
+    pub elapsed_s: Option<u64> = .None
+}
+
+/// Speed and cadence older than this count as zero, so a dropped connection cannot hold the throttle.
+pub const STALE_MS: u64 = 3000
+
+@derive(Copy)
+pub struct Telemetry {
+    pub latest: Sample = Sample {}
+    pub speed_at_ms: u64 = 0
+    pub cadence_at_ms: u64 = 0
+}
+
+pub fn Telemetry.apply(mut t: Telemetry, s: Sample, now_ms: u64) {
+    if s.speed_kmh is .Some(_) { t.latest.speed_kmh = s.speed_kmh; t.speed_at_ms = now_ms }
+    if s.cadence_rpm is .Some(_) { t.latest.cadence_rpm = s.cadence_rpm; t.cadence_at_ms = now_ms }
+    if s.power_w is .Some(_) { t.latest.power_w = s.power_w }
+    if s.heart_bpm is .Some(_) { t.latest.heart_bpm = s.heart_bpm }
+    if s.distance_m is .Some(_) { t.latest.distance_m = s.distance_m }
+    if s.resistance is .Some(_) { t.latest.resistance = s.resistance }
+    if s.energy_kcal is .Some(_) { t.latest.energy_kcal = s.energy_kcal }
+    if s.elapsed_s is .Some(_) { t.latest.elapsed_s = s.elapsed_s }
+}
+
+priv fn fresh(at_ms: u64, now_ms: u64) -> bool { now_ms <= at_ms || now_ms - at_ms <= STALE_MS }
+
+pub fn Telemetry.speed(t: Telemetry, now_ms: u64) -> f64 {
+    if fresh(t.speed_at_ms, now_ms) { t.latest.speed_kmh ?? 0.0 } else { 0.0 }
+}
+
+pub fn Telemetry.cadence(t: Telemetry, now_ms: u64) -> f64 {
+    if fresh(t.cadence_at_ms, now_ms) { t.latest.cadence_rpm ?? 0.0 } else { 0.0 }
+}

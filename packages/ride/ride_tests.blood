@@ -1,0 +1,156 @@
+namespace ride
+
+priv fn near(a: f64, b: f64, tolerance: f64) -> bool { std.f64.abs(a - b) <= tolerance }
+
+test "R2 curve: silent below start, minimum at start, full at full, rising between" {
+    let c = DriveConfig {}
+    assert throttle_for(c, c.cadence, 0.0) == 0.0 && throttle_for(c, c.cadence, 14.9) == 0.0
+    assert throttle_for(c, c.cadence, 15.0) == 0.25
+    assert throttle_for(c, c.cadence, 70.0) == 1.0 && throttle_for(c, c.cadence, 200.0) == 1.0
+    let last = 0.0
+    for rpm in 15..=70 {
+        let t = throttle_for(c, c.cadence, rpm.to_f64())
+        assert t > last
+        last = t
+    }
+    let soft = DriveConfig { throttle_curve: 2.0 }
+    assert throttle_for(soft, soft.cadence, 40.0) < throttle_for(c, c.cadence, 40.0)
+    assert throttle_for(c, c.cadence, std.f64.NAN) == 0.0
+}
+
+test "metric choice decides which sensor counts" {
+    let fast_wheel = DriveConfig { metric: .Cadence, rise_ms: 0.0 }
+    let d = Drive {}
+    assert d.step(fast_wheel, 0.0, 40.0, 10.0).throttle == 0.0
+    let auto = DriveConfig { rise_ms: 0.0 }
+    let e = Drive {}
+    assert e.step(auto, 0.0, 40.0, 10.0).throttle == 1.0
+}
+
+test "sprint: first tap is immediate and the pulse count matches the rate" {
+    let c = DriveConfig {}
+    let d = Drive {}
+    let o = d.step(c, 80.0, 0.0, 4.0)
+    assert o.cross && near(o.tap_hz, 3.0, 0.0001)
+    let presses: u64 = 1
+    let was = true
+    let held: u64 = 0
+    // ten seconds at top effort in 4 ms steps
+    for _ in 0..2500 {
+        let n = d.step(c, 110.0, 0.0, 4.0)
+        assert near(n.tap_hz, 8.0, 0.0001)
+        if n.cross && !was { presses += 1 }
+        if n.cross { held += 1 }
+        was = n.cross
+    }
+    assert presses >= 80 && presses <= 81
+    assert held > 1200 && held < 1300
+}
+
+test "sprint rate rises smoothly and stops below the threshold with hysteresis" {
+    let c = DriveConfig {}
+    let last = 0.0
+    for rpm in 80..=110 {
+        let d = Drive {}
+        let hz = d.step(c, rpm.to_f64(), 0.0, 4.0).tap_hz
+        assert hz > last && hz - last < 3.1
+        last = hz
+    }
+    let d = Drive {}
+    let _ = d.step(c, 81.0, 0.0, 4.0)
+    assert d.step(c, 77.0, 0.0, 4.0).tap_hz > 0.0
+    let off = d.step(c, 75.0, 0.0, 4.0)
+    assert off.tap_hz == 0.0 && !off.cross
+    assert d.step(c, 77.0, 0.0, 4.0).tap_hz == 0.0
+}
+
+test "stopping coasts at once and leaves the brake alone by default" {
+    let c = DriveConfig {}
+    let d = Drive {}
+    for _ in 0..200 { let _ = d.step(c, 100.0, 0.0, 8.0) }
+    for _ in 0..500 {
+        let o = d.step(c, 0.0, 0.0, 8.0)
+        assert o == DriveOutput {}
+    }
+}
+
+test "auto-brake waits, holds for its limit, and needs a ryde first" {
+    let c = DriveConfig { auto_brake: true }
+    let idle = Drive {}
+    for _ in 0..500 { assert idle.step(c, 0.0, 0.0, 10.0).brake == 0.0 }
+    let d = Drive {}
+    let _ = d.step(c, 60.0, 0.0, 10.0)
+    let braked: u64 = 0
+    for i in 1..=500u64 {
+        let o = d.step(c, 0.0, 0.0, 10.0)
+        if i < 40 { assert o.brake == 0.0 }
+        if o.brake > 0.0 { braked += 10; assert o.brake == 0.5 }
+    }
+    assert braked == 1500
+}
+
+test "throttle builds up over time and never overshoots" {
+    let c = DriveConfig {}
+    let d = Drive {}
+    let first = d.step(c, 70.0, 0.0, 8.0).throttle
+    assert first >= 0.25 && first < 0.5
+    for _ in 0..200 { assert d.step(c, 70.0, 0.0, 8.0).throttle <= 1.0 }
+    assert d.throttle > 0.99
+}
+
+test "lean: deadzone, full reach, symmetry, invert" {
+    let c = LeanConfig {}
+    assert steer_for(c, 0.0) == 0.0 && steer_for(c, 2.9) == 0.0 && steer_for(c, -2.9) == 0.0
+    assert steer_for(c, 20.0) == 1.0 && steer_for(c, -45.0) == -1.0
+    assert steer_for(c, 10.0) == -(steer_for(c, -10.0)) && steer_for(c, 10.0) > 0.0
+    let inv = LeanConfig { invert: true }
+    assert steer_for(inv, 20.0) == -1.0
+    let keen = LeanConfig { sensitivity: 2.0 }
+    assert steer_for(keen, 8.0) > steer_for(c, 8.0)
+    assert steer_for(c, std.f64.NAN) == 0.0
+}
+
+test "lean: calibration moves the centre" {
+    let c = LeanConfig { smoothing_ms: 0.0 }
+    let l = Lean {}
+    l.observe(.Some(12.0))
+    assert l.step(c, 10.0) > 0.0
+    l.calibrate()
+    assert l.step(c, 10.0) == 0.0
+    l.observe(.Some(-8.0))
+    assert l.step(c, 10.0) == -1.0
+}
+
+test "lean: smoothing approaches, and losing the ryder recentres" {
+    let c = LeanConfig {}
+    let l = Lean {}
+    l.observe(.Some(20.0))
+    let one = l.step(c, 16.0)
+    assert one > 0.1 && one < 0.3
+    for _ in 0..40 { l.observe(.Some(20.0)); let _ = l.step(c, 16.0) }
+    assert l.steer > 0.99
+    l.observe(.None)
+    for _ in 0..100 { let _ = l.step(c, 16.0) }
+    assert l.steer == 0.0 && !l.tracking()
+}
+
+test "lean: a pose tipping to the ryder's right is positive" {
+    let upright = Pose.Body { head: Point { x: 0.5, y: 0.8 }, left_shoulder: Point { x: 0.6, y: 0.5 }, right_shoulder: Point { x: 0.4, y: 0.5 } }
+    assert near(pose_angle(upright, 1.78), 0.0, 0.0001)
+    let right = Pose.Body { head: Point { x: 0.4, y: 0.78 }, left_shoulder: Point { x: 0.58, y: 0.53 }, right_shoulder: Point { x: 0.38, y: 0.47 } }
+    assert pose_angle(right, 1.78) > 8.0
+    let left = Pose.Body { head: Point { x: 0.6, y: 0.78 }, left_shoulder: Point { x: 0.62, y: 0.47 }, right_shoulder: Point { x: 0.42, y: 0.53 } }
+    assert near(pose_angle(left, 1.78), -(pose_angle(right, 1.78)), 0.0001)
+    assert pose_angle(.Face { center: Point { x: 0.4, y: 0.5 }, roll: 5.0 }, 1.78) > 0.0
+}
+
+test "a whole step produces controller state" {
+    let r = Ryde {}
+    let c = Config { drive: DriveConfig { rise_ms: 0.0 }, lean: LeanConfig { smoothing_ms: 0.0 } }
+    r.lean.observe(.Some(30.0))
+    let (rpm, kmh) = Preset.values(.Sprint)
+    let s = r.step(c, rpm, kmh, 8.0)
+    assert s.r2 == 255 && s.l2 == 0 && s.left_x == 32767 && s.pressed(pad.CROSS)
+    let stop = r.step(c, 0.0, 0.0, 8.0)
+    assert stop.r2 == 0 && stop.buttons == 0
+}

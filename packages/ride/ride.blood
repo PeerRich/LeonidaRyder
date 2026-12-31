@@ -1,0 +1,41 @@
+/// One tick of the whole bike: pedals and lean in, controller state out.
+namespace ride
+
+@derive(Copy, Eq, Show)
+pub struct Config {
+    pub drive: DriveConfig = DriveConfig {}
+    pub lean: LeanConfig = LeanConfig {}
+}
+
+@derive(Copy)
+pub struct Ryde {
+    pub drive: Drive = Drive {}
+    pub lean: Lean = Lean {}
+    pub out: DriveOutput = DriveOutput {}
+}
+
+pub fn Ryde.step(mut r: Ryde, c: Config, cadence: f64, speed: f64, dt_ms: f64) -> pad.State {
+    // A stalled app must not replay lost time as one huge step.
+    let dt = std.f64.clamp(dt_ms, 0.0, 250.0)
+    r.out = r.drive.step(c.drive, cadence, speed, dt)
+    let steer = r.lean.step(c.lean, dt)
+    pad.State {
+        buttons: if r.out.cross { pad.CROSS } else { 0 }
+        r2: pad.trigger(r.out.throttle)
+        l2: pad.trigger(r.out.brake)
+        left_x: pad.axis(steer)
+    }
+}
+
+/// Simulation presets as (cadence rpm, speed km/h).
+@derive(Copy, Eq, Show)
+pub enum Preset { Stop, Cruise, Fast, Sprint }
+
+pub fn Preset.values(p: Preset) -> (f64, f64) {
+    match p {
+        .Stop => (0.0, 0.0)
+        .Cruise => (55.0, 18.0)
+        .Fast => (75.0, 26.0)
+        .Sprint => (105.0, 38.0)
+    }
+}

@@ -1,0 +1,17 @@
+namespace pad
+
+test "merging keeps every button and the stronger axis" {
+    let bike = State { buttons: CROSS, r2: 200, left_x: -4000 }
+    let hands = State { buttons: TRIANGLE | L1, r2: 10, l2: 255, left_x: 12000, right_y: -32767 }
+    let m = merge(bike, hands)
+    assert m.buttons == CROSS | TRIANGLE | L1
+    assert m.r2 == 200 && m.l2 == 255
+    assert m.left_x == 12000 && m.right_y == -32767
+    assert merge(hands, bike) == m
+}
+
+test "axis and trigger clamp and reject NaN" {
+    assert axis(0.0) == 0 && axis(1.0) == 32767 && axis(-1.0) == -32767
+    assert axis(7.0) == 32767 && axis(std.f64.NAN) == 0
+    assert trigger(0.0) == 0 && trigger(1.0) == 255 && trigger(-3.0) == 0 && trigger(0.5) == 128
+}

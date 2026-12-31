@@ -1,0 +1,91 @@
+/// Body lean to steering.
+namespace ride
+
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: f64, pub y: f64 }
+
+/// Landmarks in the camera image, x and y from 0 to 1, y upward, x as the camera sees it (not mirrored).
+@derive(Copy, Eq, Show)
+pub enum Pose {
+    /// Head midpoint and both shoulders, named from the ryder's own point of view.
+    Body { head: Point, left_shoulder: Point, right_shoulder: Point }
+    /// Only a face was found; `roll` is in degrees, positive when the ryder tips to their right.
+    Face { center: Point, roll: f64 }
+}
+
+@derive(Copy, Eq, Show)
+pub struct LeanConfig {
+    /// Degrees either side of centre that do nothing.
+    pub deadzone: f64 = 3.0
+    /// Degrees of lean, measured from centre, for full stick.
+    pub full: f64 = 20.0
+    pub sensitivity: f64 = 1.0
+    pub curve: f64 = 1.3
+    pub smoothing_ms: f64 = 90.0
+    pub invert: bool = false
+}
+
+@derive(Copy)
+pub struct Lean {
+    pub center: f64 = 0.0
+    /// Latest measured angle in degrees before calibration.
+    pub raw: f64 = 0.0
+    pub steer: f64 = 0.0
+    pub seen_ms_ago: f64 = 1.0e9
+}
+
+/// With no pose for this long the stick returns to centre, so stepping out of view cannot hold a turn.
+pub const LOST_MS: f64 = 400.0
+
+priv const DEGREES: f64 = 57.29577951308232
+
+/// Lean angle in degrees, positive to the ryder's right. `aspect` is image width over height.
+pub fn pose_angle(p: Pose, aspect: f64) -> f64 {
+    match p {
+        .Body { head, left_shoulder, right_shoulder } => {
+            let mid_x = (left_shoulder.x + right_shoulder.x) / 2.0
+            let mid_y = (left_shoulder.y + right_shoulder.y) / 2.0
+            // The camera faces the ryder, so their right is image left.
+            let sideways = (mid_x - head.x) * aspect
+            let up = std.f64.max(head.y - mid_y, 0.02)
+            let torso = std.f64.atan2(sideways, up) * DEGREES
+            let across = std.f64.max((left_shoulder.x - right_shoulder.x) * aspect, 0.02)
+            let roll = std.f64.atan2(left_shoulder.y - right_shoulder.y, across) * DEGREES
+            torso * 0.7 + roll * 0.3
+        }
+        .Face { center, roll } => {
+            // Without shoulders, distance from the image middle stands in for torso lean.
+            (0.5 - center.x) * aspect * 60.0 * 0.5 + roll * 0.5
+        }
+    }
+}
+
+/// Stick position from -1 to 1 for a lean of `degrees` from centre.
+pub fn steer_for(c: LeanConfig, degrees: f64) -> f64 {
+    if std.f64.is_nan(degrees) { return 0.0 }
+    let reach = ratio(std.f64.abs(degrees) * c.sensitivity, c.deadzone, std.f64.max(c.full, c.deadzone + 0.1))
+    let v = std.f64.copysign(curved(reach, c.curve), degrees)
+    if v == 0.0 { 0.0 } else if c.invert { -v } else { v }
+}
+
+/// Makes the ryder's current position the new centre.
+pub fn Lean.calibrate(mut l: Lean) { l.center = l.raw }
+
+/// Feeds one pose, or `.None` when nobody was found in this camera frame.
+pub fn Lean.observe(mut l: Lean, angle: Option<f64>) {
+    if angle is .Some(a) && std.f64.is_finite(a) { l.raw = a; l.seen_ms_ago = 0.0 }
+}
+
+pub fn Lean.tracking(l: Lean) -> bool { l.seen_ms_ago <= LOST_MS }
+
+/// Lean from the calibrated centre, in degrees.
+pub fn Lean.degrees(l: Lean) -> f64 { l.raw - l.center }
+
+pub fn Lean.step(mut l: Lean, c: LeanConfig, dt_ms: f64) -> f64 {
+    l.seen_ms_ago += dt_ms
+    let target = if l.tracking() { steer_for(c, l.degrees()) } else { 0.0 }
+    let k = if c.smoothing_ms <= 0.0 { 1.0 } else { 1.0 - std.f64.exp(-(dt_ms) / c.smoothing_ms) }
+    l.steer += (target - l.steer) * k
+    if target == 0.0 && std.f64.abs(l.steer) < 0.004 { l.steer = 0.0 }
+    l.steer
+}

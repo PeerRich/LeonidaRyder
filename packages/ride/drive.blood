@@ -1,0 +1,149 @@
+/// Pedalling to throttle, sprint taps and braking.
+namespace ride
+
+/// What drives the throttle. `Auto` takes whichever of cadence and speed asks for more.
+@derive(Copy, Eq, Show)
+pub enum Metric { Auto, Cadence, Speed }
+
+/// Four points on one scale (rpm or km/h): throttle starts, throttle is full, sprint taps start, taps are fastest.
+@derive(Copy, Eq, Show)
+pub struct Band {
+    pub start: f64
+    pub full: f64
+    pub sprint: f64
+    pub sprint_max: f64
+}
+
+@derive(Copy, Eq, Show)
+pub struct DriveConfig {
+    pub metric: Metric = .Auto
+    pub cadence: Band = Band { start: 15.0, full: 70.0, sprint: 80.0, sprint_max: 110.0 }
+    pub speed: Band = Band { start: 4.0, full: 24.0, sprint: 28.0, sprint_max: 40.0 }
+    /// R2 at the first moving pedal stroke and at `full`, from 0 to 1.
+    pub throttle_min: f64 = 0.25
+    pub throttle_max: f64 = 1.0
+    /// Above 1 is gentler at low effort, below 1 is stronger.
+    pub throttle_curve: f64 = 1.0
+    pub tap_min_hz: f64 = 3.0
+    pub tap_max_hz: f64 = 8.0
+    pub tap_curve: f64 = 1.0
+    /// Share of each tap cycle that Cross is held down.
+    pub tap_duty: f64 = 0.5
+    /// Time constant for R2 to build up. Release is always immediate.
+    pub rise_ms: f64 = 150.0
+    pub auto_brake: bool = false
+    pub brake_strength: f64 = 0.5
+    pub brake_delay_ms: f64 = 400.0
+    /// The brake lets go after this long: holding L2 at a standstill can roll a bike backwards.
+    pub brake_hold_ms: f64 = 1500.0
+}
+
+@derive(Copy, Eq, Show)
+pub struct DriveOutput {
+    pub throttle: f64 = 0.0
+    pub brake: f64 = 0.0
+    pub cross: bool = false
+    /// 0 when not sprinting.
+    pub tap_hz: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct Drive {
+    pub throttle: f64 = 0.0
+    pub sprinting: bool = false
+    /// Position in the current tap cycle, 0 to 1. A tap is down while this is below `tap_duty`.
+    pub phase: f64 = 0.0
+    pub was_moving: bool = false
+    pub coasting_ms: f64 = 0.0
+}
+
+/// Sprint ends this far below where it began, so effort hovering at the threshold does not flicker.
+priv const SPRINT_RELEASE: f64 = 0.95
+
+/// Where `x` lies between `lo` and `hi`, 0 to 1. Equal or reversed bounds act as a step.
+pub fn ratio(x: f64, lo: f64, hi: f64) -> f64 {
+    if !(x > lo) { 0.0 } else if x >= hi { 1.0 } else { (x - lo) / (hi - lo) }
+}
+
+priv fn curved(x: f64, exponent: f64) -> f64 {
+    if x <= 0.0 { 0.0 } else if x >= 1.0 { 1.0 } else { std.f64.pow(x, std.f64.clamp(exponent, 0.1, 10.0)) }
+}
+
+/// Throttle for one scale, 0 when not moving.
+pub fn throttle_for(c: DriveConfig, b: Band, x: f64) -> f64 {
+    if !(x > 0.0) || x < b.start { return 0.0 }
+    let t = curved(ratio(x, b.start, b.full), c.throttle_curve)
+    std.f64.clamp(c.throttle_min + (c.throttle_max - c.throttle_min) * t, 0.0, 1.0)
+}
+
+/// Sprint effort for one scale from 0 to 1, or `.None` below the sprint threshold.
+priv fn sprint_for(b: Band, x: f64, sprinting: bool) -> Option<f64> {
+    let gate = if sprinting { b.sprint * SPRINT_RELEASE } else { b.sprint }
+    if x > 0.0 && x >= gate { .Some(ratio(x, b.sprint, b.sprint_max)) } else { .None }
+}
+
+priv fn best(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => .Some(std.f64.max(x, y))
+        (.Some(_), .None) => a
+        (.None, _) => b
+    }
+}
+
+pub fn tap_rate(c: DriveConfig, effort: f64) -> f64 {
+    std.f64.clamp(c.tap_min_hz + (c.tap_max_hz - c.tap_min_hz) * curved(effort, c.tap_curve), 0.5, 15.0)
+}
+
+/// Advances by `dt_ms` with the bike's current cadence (rpm) and speed (km/h).
+pub fn Drive.step(mut d: Drive, c: DriveConfig, cadence: f64, speed: f64, dt_ms: f64) -> DriveOutput {
+    let use_cadence = c.metric != .Speed
+    let use_speed = c.metric != .Cadence
+    let by_cadence = if use_cadence { throttle_for(c, c.cadence, cadence) } else { 0.0 }
+    let by_speed = if use_speed { throttle_for(c, c.speed, speed) } else { 0.0 }
+    let target = std.f64.max(by_cadence, by_speed)
+
+    let effort_cadence: Option<f64> = if use_cadence { sprint_for(c.cadence, cadence, d.sprinting) } else { .None }
+    let effort_speed: Option<f64> = if use_speed { sprint_for(c.speed, speed, d.sprinting) } else { .None }
+    let effort = best(effort_cadence, effort_speed)
+
+    if target <= 0.0 {
+        d.throttle = 0.0
+    } else if target <= d.throttle || c.rise_ms <= 0.0 {
+        d.throttle = target
+    } else {
+        // Start from the minimum so the first stroke is felt at once.
+        let from = if d.throttle <= 0.0 { std.f64.min(c.throttle_min, target) } else { d.throttle }
+        d.throttle = from + (target - from) * (1.0 - std.f64.exp(-(dt_ms) / c.rise_ms))
+    }
+
+    let out = DriveOutput { throttle: d.throttle }
+
+    if effort is .Some(e) {
+        let hz = tap_rate(c, e)
+        if d.sprinting {
+            d.phase = std.f64.fract(d.phase + hz * dt_ms / 1000.0)
+        } else {
+            // The first tap lands immediately.
+            d.phase = 0.0
+            d.sprinting = true
+        }
+        out.tap_hz = hz
+        out.cross = d.phase < std.f64.clamp(c.tap_duty, 0.1, 0.9)
+    } else {
+        d.sprinting = false
+        d.phase = 0.0
+    }
+
+    if target > 0.0 {
+        d.was_moving = true
+        d.coasting_ms = 0.0
+    } else if d.was_moving {
+        d.coasting_ms += dt_ms
+        let braking = d.coasting_ms - c.brake_delay_ms
+        if c.auto_brake && braking >= 0.0 && braking < c.brake_hold_ms {
+            out.brake = std.f64.clamp(c.brake_strength, 0.0, 1.0)
+        }
+        if braking >= c.brake_hold_ms { d.was_moving = false }
+    }
+    out
+}

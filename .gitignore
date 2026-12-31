@@ -1,2 +1,5 @@
 .env*.local
 .vercel
+.toolchain/
+build/
+.DS_Store

@@ -1,0 +1,2 @@
+/// DualSense controller state shared by the bike mapping, the passthrough input and the PS5 client.
+Package { name: "pad", caps: [] }

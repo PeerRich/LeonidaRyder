@@ -1,0 +1,106 @@
+/// Bluetooth SIG profiles: FTMS Indoor Bike Data, Cycling Speed and Cadence, Heart Rate.
+namespace ble
+
+priv fn u24(mut r: std.bytes.Reader) -> Option<u64> {
+    let low = r.u16_le()?
+    let high = r.u8()?
+    .Some(low.to_u64() | (high.to_u64() << 16))
+}
+
+/// FTMS Indoor Bike Data (characteristic 0x2AD2). `.None` when the packet is shorter than its flags say.
+pub fn parse_indoor_bike(d: [u8]) -> Option<Sample> {
+    let r = std.bytes.Reader.new(d)
+    let flags = r.u16_le()?
+    let s = Sample {}
+    // Bit 0 is "more data": the speed field is present when it is clear.
+    if (flags & 0x0001) == 0 { s.speed_kmh = .Some(r.u16_le()?.to_f64() / 100.0) }
+    if (flags & 0x0002) != 0 { let _ = r.u16_le()? }
+    if (flags & 0x0004) != 0 { s.cadence_rpm = .Some(r.u16_le()?.to_f64() / 2.0) }
+    if (flags & 0x0008) != 0 { let _ = r.u16_le()? }
+    if (flags & 0x0010) != 0 { s.distance_m = .Some(u24(mut r)?) }
+    if (flags & 0x0020) != 0 { s.resistance = .Some(r.i16_le()?.to_i64()) }
+    if (flags & 0x0040) != 0 { s.power_w = .Some(r.i16_le()?.to_f64()) }
+    if (flags & 0x0080) != 0 { let _ = r.i16_le()? }
+    if (flags & 0x0100) != 0 {
+        let total = r.u16_le()?
+        let _ = r.u16_le()?
+        let _ = r.u8()?
+        // 0xFFFF means "not available".
+        if total != 0xFFFF { s.energy_kcal = .Some(total.to_u64()) }
+    }
+    if (flags & 0x0200) != 0 {
+        let bpm = r.u8()?
+        if bpm != 0 { s.heart_bpm = .Some(bpm.to_u64()) }
+    }
+    if (flags & 0x0400) != 0 { let _ = r.u8()? }
+    if (flags & 0x0800) != 0 { s.elapsed_s = .Some(r.u16_le()?.to_u64()) }
+    .Some(s)
+}
+
+/// Heart Rate Measurement (0x2A37). Zero means the strap has no skin contact.
+pub fn parse_heart_rate(d: [u8]) -> Option<u64> {
+    let r = std.bytes.Reader.new(d)
+    let flags = r.u8()?
+    let bpm = if (flags & 1) != 0 { r.u16_le()?.to_u64() } else { r.u8()?.to_u64() }
+    if bpm == 0 { .None } else { .Some(bpm) }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Revolutions { pub count: u32, pub event: u16 }
+
+/// CSC sends counters, not rates, so speed and cadence need the previous packet.
+@derive(Copy)
+pub struct CscState {
+    pub wheel: Option<Revolutions> = .None
+    pub crank: Option<Revolutions> = .None
+    pub wheel_moved_ms: u64 = 0
+    pub crank_moved_ms: u64 = 0
+    pub wheel_m: f64 = 2.105
+}
+
+/// With no new revolution for this long, the wheel or crank has stopped.
+pub const CSC_STOP_MS: u64 = 2500
+
+@overflow(wrap)
+priv fn count_step(now: u32, before: u32, narrow: bool) -> u32 {
+    if narrow { (now - before) & 0xFFFF } else { now - before }
+}
+
+@overflow(wrap)
+priv fn event_step(now: u16, before: u16) -> u16 { now - before }
+
+/// Revolutions per second, `.None` while the answer is still open, 0 once stopped.
+priv fn rate(now: Revolutions, before: Revolutions, narrow: bool, idle_ms: u64) -> Option<f64> {
+    let turns = count_step(now.count, before.count, narrow)
+    let ticks = event_step(now.event, before.event)
+    if turns == 0 || ticks == 0 {
+        return if idle_ms >= CSC_STOP_MS { .Some(0.0) } else { .None }
+    }
+    .Some(turns.to_f64() * 1024.0 / ticks.to_f64())
+}
+
+/// CSC Measurement (0x2A5B).
+pub fn CscState.parse(mut c: CscState, d: [u8], now_ms: u64) -> Option<Sample> {
+    let r = std.bytes.Reader.new(d)
+    let flags = r.u8()?
+    let wheel: Option<Revolutions> = .None
+    let crank: Option<Revolutions> = .None
+    if (flags & 1) != 0 { wheel = .Some(Revolutions { count: r.u32_le()?, event: r.u16_le()? }) }
+    if (flags & 2) != 0 { crank = .Some(Revolutions { count: r.u16_le()?.to_u32(), event: r.u16_le()? }) }
+    let s = Sample {}
+    if wheel is .Some(w) {
+        if c.wheel is .Some(prev) {
+            if w != prev { c.wheel_moved_ms = now_ms }
+            if rate(w, prev, false, now_ms - c.wheel_moved_ms) is .Some(hz) { s.speed_kmh = .Some(hz * c.wheel_m * 3.6) }
+        } else { c.wheel_moved_ms = now_ms }
+        c.wheel = wheel
+    }
+    if crank is .Some(k) {
+        if c.crank is .Some(prev) {
+            if k != prev { c.crank_moved_ms = now_ms }
+            if rate(k, prev, true, now_ms - c.crank_moved_ms) is .Some(hz) { s.cadence_rpm = .Some(hz * 60.0) }
+        } else { c.crank_moved_ms = now_ms }
+        c.crank = crank
+    }
+    .Some(s)
+}

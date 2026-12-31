@@ -1,0 +1,76 @@
+/// FitShow, the vendor protocol on service 0xFFF0 (notify 0xFFF1, write 0xFFF2).
+/// A frame is `02 | command | data | XOR of command and data | 03`, integers little-endian, no escaping.
+/// The app only sends the two read-only polls below; it never sends control commands.
+namespace ble
+
+pub const FITSHOW_POLL_STATUS: [u8; 4] = [0x02, 0x42, 0x42, 0x03]
+pub const FITSHOW_POLL_TOTALS: [u8; 5] = [0x02, 0x43, 0x01, 0x42, 0x03]
+
+@derive(Copy, Eq, Show)
+pub enum FitShowState { Idle, Starting, Running, Paused, Finished, Sleeping, Fault, Other { code: u8 } }
+
+@derive(Copy, Eq, Show)
+pub enum FitShowFrame {
+    Status { state: FitShowState, sample: Sample }
+    Totals { sample: Sample }
+    /// The bike does not support the command it was asked for.
+    Refused { command: u8 }
+    Unknown { command: u8 }
+}
+
+priv fn checksum(d: [u8]) -> u8 {
+    let x: u8 = 0
+    for b in d { x = x ^ b }
+    x
+}
+
+priv fn state_of(code: u8) -> FitShowState {
+    match code {
+        0 => .Idle
+        1 => .Starting
+        2 => .Running
+        3 => .Paused
+        4 => .Finished
+        20 => .Sleeping
+        21 => .Fault
+        _ => .Other { code }
+    }
+}
+
+/// `.None` for anything that is not one complete frame with a correct checksum.
+pub fn parse_fitshow(d: [u8]) -> Option<FitShowFrame> {
+    let n = d.len()
+    if n < 4 || d[0] != 0x02 || d[n - 1] != 0x03 || checksum(d[1..n - 2]) != d[n - 2] { return .None }
+    let command = d[1]
+    let body = d[2..n - 2]
+    if body.len() == 0 { return .Some(.Refused { command }) }
+    let r = std.bytes.Reader.new(body)
+    match command {
+        0x42 => {
+            let state = state_of(r.u8()?)
+            // An idle bike may send only its state byte.
+            if r.remaining() == 0 { return .Some(.Status { state, sample: Sample { speed_kmh: .Some(0.0), cadence_rpm: .Some(0.0) } }) }
+            let speed = r.u16_le()?.to_f64() / 100.0
+            let level = r.u8()?.to_i64()
+            let cadence = r.u16_le()?.to_f64()
+            let bpm = r.u8()?.to_u64()
+            let power = r.u16_le()?.to_f64() / 10.0
+            let sample = Sample {
+                speed_kmh: .Some(speed)
+                cadence_rpm: .Some(cadence)
+                power_w: .Some(power)
+                resistance: .Some(level)
+                heart_bpm: if bpm == 0 { .None } else { .Some(bpm) }
+            }
+            .Some(.Status { state, sample })
+        }
+        0x43 => {
+            if r.u8()? != 0x01 { return .Some(.Unknown { command }) }
+            let seconds = r.u16_le()?.to_u64()
+            let metres = r.u16_le()?.to_u64()
+            let tenths = r.u16_le()?.to_u64()
+            .Some(.Totals { sample: Sample { elapsed_s: .Some(seconds), distance_m: .Some(metres), energy_kcal: .Some(tenths / 10) } })
+        }
+        _ => .Some(.Unknown { command })
+    }
+}

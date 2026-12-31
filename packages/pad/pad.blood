@@ -1,0 +1,65 @@
+/// The controller state LeonidaRyder sends to the PS5, and how several input sources combine.
+namespace pad
+
+pub const CROSS: u32 = 0x0001
+pub const CIRCLE: u32 = 0x0002
+pub const SQUARE: u32 = 0x0004
+pub const TRIANGLE: u32 = 0x0008
+pub const LEFT: u32 = 0x0010
+pub const RIGHT: u32 = 0x0020
+pub const UP: u32 = 0x0040
+pub const DOWN: u32 = 0x0080
+pub const L1: u32 = 0x0100
+pub const R1: u32 = 0x0200
+pub const L3: u32 = 0x0400
+pub const R3: u32 = 0x0800
+pub const OPTIONS: u32 = 0x1000
+pub const CREATE: u32 = 0x2000
+pub const TOUCHPAD: u32 = 0x4000
+pub const PS: u32 = 0x8000
+
+/// Sticks run from -32767 to 32767, right and down positive. Triggers run from 0 to 255.
+@derive(Copy, Eq, Show)
+pub struct State {
+    pub buttons: u32 = 0
+    pub l2: u8 = 0
+    pub r2: u8 = 0
+    pub left_x: i16 = 0
+    pub left_y: i16 = 0
+    pub right_x: i16 = 0
+    pub right_y: i16 = 0
+}
+
+pub fn State.pressed(s: State, button: u32) -> bool { (s.buttons & button) != 0 }
+
+priv fn magnitude(v: i16) -> i32 { if v < 0 { -(v.to_i32()) } else { v.to_i32() } }
+
+/// The input pushed further from rest wins, so a thumb on the stick overrides a small lean.
+priv fn stronger(a: i16, b: i16) -> i16 { if magnitude(b) > magnitude(a) { b } else { a } }
+
+priv fn larger(a: u8, b: u8) -> u8 { if b > a { b } else { a } }
+
+/// Combines two input sources: buttons add up, and each trigger and axis takes the stronger input.
+pub fn merge(a: State, b: State) -> State {
+    State {
+        buttons: a.buttons | b.buttons
+        l2: larger(a.l2, b.l2)
+        r2: larger(a.r2, b.r2)
+        left_x: stronger(a.left_x, b.left_x)
+        left_y: stronger(a.left_y, b.left_y)
+        right_x: stronger(a.right_x, b.right_x)
+        right_y: stronger(a.right_y, b.right_y)
+    }
+}
+
+/// A stick value from -1 to 1 as the 16-bit axis the console expects.
+pub fn axis(v: f64) -> i16 {
+    if std.f64.is_nan(v) { return 0 }
+    std.f64.round(std.f64.clamp(v, -1.0, 1.0) * 32767.0).to_i16()
+}
+
+/// A trigger value from 0 to 1 as the 8-bit value the console expects.
+pub fn trigger(v: f64) -> u8 {
+    if std.f64.is_nan(v) { return 0 }
+    std.f64.round(std.f64.clamp(v, 0.0, 1.0) * 255.0).to_u8()
+}

@@ -1,0 +1,6 @@
+/// Turns pedalling and leaning into controller input. Pure logic: time comes in as an argument.
+Package {
+    name: "ride"
+    caps: []
+    deps: [Dep { name: "pad" }]
+}

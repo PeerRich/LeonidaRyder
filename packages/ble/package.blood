@@ -1,0 +1,2 @@
+/// Bluetooth LE payload codecs for the DH FitLife bike: FTMS, CSC, heart rate and FitShow.
+Package { name: "ble", caps: [] }
