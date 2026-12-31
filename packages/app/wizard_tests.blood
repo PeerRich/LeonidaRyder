@@ -18,7 +18,7 @@ test "wizard: from an empty start to paired and connected" {
     let s = App { page: .Console }
     assert next_step(s.settings) == .Find
     s.look_around()
-    assert s.jobs.len() == 1 && s.jobs[0] is .Search && s.setup.searching
+    assert s.jobs.len() == 1 && s.jobs[0] is .Search { .. } && s.setup.searching
     s.look_around()
     assert s.jobs.len() == 1
     s.hear(.Found { consoles: [ps5("10.0.0.5", "ab", false)] })

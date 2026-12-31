@@ -50,11 +50,39 @@ priv fn discovery_socket() -> std.os.Fd needs { std.sys.Net } fails { Problem } 
     fail Problem { text: "No free network port to search from." }
 }
 
-/// Looks for consoles for `wait_ms`, or only at `host` if given.
-pub fn discover(host: str, wait_ms: u64) -> Vec<Found> needs { std.sys.Net, std.sys.Clock } fails { Problem } {
+/// Where to ask: everybody, and everybody on each home network this Mac is part of. A VPN can swallow
+/// the first; the others name the network. Home networks nearly always share the first three numbers.
+pub fn search_targets(own: [str]) -> Vec<str> {
+    let out: Vec<str> = ["255.255.255.255"]
+    for ip in own {
+        let n = ip.split(".")
+        if n.len() != 4 { continue }
+        let second = std.num.parse_u64(n[1]) ?? 0
+        let home = n[0] == "10" || (n[0] == "192" && second == 168) || (n[0] == "172" && second >= 16 && second < 32)
+        let to = "${n[0]}.${n[1]}.${n[2]}.255"
+        if home && out.find_index({ o => o == to }) is .None { out.push(to) }
+    }
+    out
+}
+
+/// Looks for consoles on the home network for `wait_ms`.
+pub fn search(wait_ms: u64) -> Vec<Found> needs { std.sys.Net, std.sys.Clock } fails { Problem } {
+    let own: Vec<str> = []
+    for a in std.sys.Net.local_addrs() ?? [] { own.push(a.text()) }
+    ask(search_targets(own), wait_ms, false)?
+}
+
+/// Asks the console at `host` alone.
+pub fn look_at(host: str, wait_ms: u64) -> Option<Found> needs { std.sys.Net, std.sys.Clock } fails { Problem } {
+    let found = ask([host.clone()], wait_ms, true)?
+    if found.is_empty() { .None } else { .Some(found[0].clone()) }
+}
+
+/// Asks at all of `targets` until the time is up, or until `first` answers.
+pub fn ask(targets: [str], wait_ms: u64, first: bool) -> Vec<Found> needs { std.sys.Net, std.sys.Clock } fails { Problem } {
     let out: Vec<Found> = []
-    let to = if host.is_empty() { "255.255.255.255" } else { host.clone() }
-    let addr = std.sys.SocketAddr.parse_ip(to, DISCOVERY_PORT) catch { _ => fail Problem { text: "\"$to\" is not an IP address.", cause: .Address } }
+    let addrs: Vec<std.sys.SocketAddr> = []
+    for to in targets { addrs.push(std.sys.SocketAddr.parse_ip(to, DISCOVERY_PORT) catch { _ => fail Problem { text: "\"$to\" is not an IP address.", cause: .Address } }) }
     let fd = discovery_socket()?
     defer std.sys.Net.close_quiet(move fd)
     let start = now_ms()
@@ -62,18 +90,18 @@ pub fn discover(host: str, wait_ms: u64) -> Vec<Found> needs { std.sys.Net, std.
     while now_ms() - start < wait_ms {
         if now_ms() >= next {
             next = now_ms() + 500
-            let _ = std.sys.Net.send_to(fd, addr, search_packet()) catch { _ => fail Problem { text: "Could not search the network. Allow LeonidaRyder under Privacy & Security, Local Network.", cause: .Blocked } }
+            let sent = false
+            for a in addrs { if (try std.sys.Net.send_to(fd, a, search_packet())) is .Ok(_) { sent = true } }
+            if !sent { fail Problem { text: "Could not search the network. Allow LeonidaRyder under Privacy & Security, Local Network.", cause: .Blocked } }
         }
         let got = std.bytes.Bytes.new()
         if (try std.sys.Net.recv_from(fd, mut got, 1500)) is .Ok(from) {
             let text = std.text.from_utf8_slice(got) ?? ""
             if parse_discovery(from.addr.ip().text(), text) is .Some(f) {
-                let known = false
-                for o in out { if o.ip == f.ip { known = true } }
-                if !known { out.push(f) }
+                if out.find_index({ o => o.ip == f.ip && o.mac == f.mac }) is .None { out.push(f) }
             }
         } else { std.sys.Clock.sleep(std.time.millis(10)) }
-        if !host.is_empty() && out.len() > 0 { break }
+        if first && out.len() > 0 { break }
     }
     out
 }

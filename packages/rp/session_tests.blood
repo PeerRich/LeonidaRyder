@@ -47,6 +47,10 @@ test "discovery answers and the wake-up credential" {
     assert wake_packet("zz") is .None && wake_packet("ff") is .None
 }
 
+test "search: asks every home network, and no VPN or public one" {
+    assert search_targets(["127.0.0.1", "192.168.1.7", "100.86.1.2", "10.1.2.3", "192.168.1.9", "172.20.0.4", "172.32.0.4", "8.8.8.8", "x"]) == ["255.255.255.255", "192.168.1.255", "10.1.2.255", "172.20.0.255"]
+}
+
 test "control: replies to heartbeats, survives split and oversized input" {
     let crypt = RpCrypt.session([1; 16], [2; 16])
     let c = Control.new(crypt)

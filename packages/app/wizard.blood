@@ -39,6 +39,8 @@ pub struct Setup {
     pub paste: str = ""
     pub pin: str = ""
     pub consoles: Vec<rp.Found> = []
+    /// Search only here, for trying things out with a pretend console.
+    pub only: str = ""
     pub searching: bool = false
     pub search_at: u64 = 0
     /// Searches in a row that found nothing.
@@ -94,7 +96,7 @@ pub fn App.go_to(mut s: App, step: Step) {
 pub fn App.look_around(mut s: App) {
     if s.page != .Console || s.setup.step != .Find || s.setup.searching || s.busy || s.now_ms < s.setup.search_at { return }
     s.setup.searching = true
-    s.jobs.push(.Search)
+    s.jobs.push(.Search { only: s.setup.only.clone() })
 }
 
 pub fn App.choose(mut s: App, f: rp.Found) {

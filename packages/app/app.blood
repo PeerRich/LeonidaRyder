@@ -50,7 +50,7 @@ pub enum Msg {
 /// The pages in the order of the side bar, opened with Command and their number.
 pub const PAGES: [(Page, str); 6] = [(Page.Ryde, "Ryde"), (Page.Bike, "Bike"), (Page.Lean, "Lean"), (Page.Console, "PS5"), (Page.Tuning, "Tuning"), (Page.Debug, "Bluetooth debug")]
 
-/// Starts on a page or with a simulated bike: `--page PS5 --preset Sprint --lean 12`. A last `--start` begins the Ryde at once.
+/// Starts on a page or with a simulated bike: `--page PS5 --preset Sprint --lean 12`. `--search IP` looks for consoles only there. `--start` begins the Ryde at once.
 pub fn App.launch(mut s: App, args: [str]) {
     for i in 0..args.len() {
         let value = args[i]
@@ -60,6 +60,7 @@ pub fn App.launch(mut s: App, args: [str]) {
         if args[i - 1] == "--preset" {
             for p in ride.PRESETS { if p.1 == value { s.simulate = true; s.on(.Pick { preset: p.0 }) } }
         }
+        if args[i - 1] == "--search" { s.setup.only = value.clone() }
         if args[i - 1] == "--lean" { s.sim_lean = std.num.parse_f64(value) ?? 0.0 }
     }
 }
