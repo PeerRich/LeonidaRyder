@@ -39,11 +39,20 @@ const SONY_TROUBLE = 'https://www.playstation.com/en-us/support/games/ps4-remote
 const PSN_SIGN_IN =
   'https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code&client_id=ba495a24-818c-472b-b12d-ff231c1b5745&redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect&scope=psn:clientapp&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal';
 
-const VERSION = '0.0.3';
+const VERSION = '0.0.4';
 const DOWNLOAD = 'https://github.com/PeerRich/LeonidaRyder/releases/latest';
 const ACCOUNT_LOOKUP = 'https://psn.flipscreen.games/';
 
 const shot = { class: 'shot', widths: [480, 720, 1000, 1339], sizes: '(max-width: 700px) calc(100vw - 72px), 600px', quality: 85 };
+
+const commands = [
+  ['Fuck off', 'Kicks while ryding', 'Square'],
+  ['Pick up', 'Picks up the bike', 'Triangle'],
+  ['Bunny hop', 'Hops', 'Circle'],
+  ['Go go go', 'Sprints', 'Cross, tapped quickly'],
+  ['Ring ring', 'Rings the bell', 'L3'],
+  ['Look back', 'Looks behind', 'R3'],
+];
 
 const nav = [
   ['How it works', '#how'],
@@ -162,6 +171,14 @@ const stops = [
           <Demo />
         </div>
 
+        <div class="try">
+          <h3>Voice controls</h3>
+          <p>Say it, and your character does it. Your Mac understands you offline, in English or German, and no sound leaves it. Change any command or make your own.</p>
+          <dl class="needs">
+            {commands.map(([say, does, button]) => <div><dt>“{say}”</dt><dd>{does} ({button})</dd></div>)}
+          </dl>
+        </div>
+
         <div class="feature">
           <RoomArt />
           <div>
@@ -195,11 +212,11 @@ const stops = [
           <ol class="route">
             <Stop id="install" title="Install the app">
               <ol class="steps">
-                <li><a href={DOWNLOAD}>Download LeonidaRyder</a> from GitHub. Version {VERSION} is a 1.6&nbsp;MB zip for Apple Silicon.</li>
+                <li><a href={DOWNLOAD}>Download LeonidaRyder</a> from GitHub. Version {VERSION} is a 1.7&nbsp;MB zip for Apple Silicon.</li>
                 <li>Unzip it, move <b>LeonidaRyder.app</b> to Applications and open it.</li>
                 <li>macOS blocks the first launch because the app isn’t notarized. Go to <b>System Settings &gt; Privacy &amp; Security</b>, find the message about LeonidaRyder and click <b>Open Anyway</b>.</li>
               </ol>
-              <p>macOS asks for Bluetooth, the camera and the local network when the app first uses each one. Allow all three. It may ask again after an update.</p>
+              <p>macOS asks for Bluetooth, the camera, the microphone, speech recognition and the local network when the app first uses each one. Allow what you want to use. It may ask again after an update.</p>
             </Stop>
 
             <Stop id="ps5" title="Prepare the PS5">
@@ -357,6 +374,7 @@ const stops = [
           <details><summary>Is it approved by Sony or Rockstar?</summary><p>No. It’s an unofficial project and neither company has endorsed it. Read the PlayStation and game terms and decide for yourself before you use it.</p></details>
           <details><summary>Does GTA 6 work over Remote Play?</summary><p>The app depends on it. Sony notes that <a href={SONY_TROUBLE}>some games don’t support Remote Play</a>.</p></details>
           <details><summary>What happens to the webcam video?</summary><p>It stays on your Mac. The app reads your lean from it and never saves the pictures.</p></details>
+          <details><summary>Does the microphone send anything?</summary><p>No. Voice controls are off until you turn them on, and the Mac’s own speech model works offline.</p></details>
           <details><summary>Do I still need a controller?</summary><p>Not necessarily. The Mac’s keyboard covers menus and every button the bike doesn’t have. A controller connected to the Mac works too.</p></details>
           <details><summary>Will there be a Windows or PS4 version?</summary><p>Nothing like that has been announced. LeonidaRyder is a native Mac app for PS5.</p></details>
         </div>
