@@ -2,7 +2,7 @@
 namespace app
 
 @derive(Copy, Eq, Show)
-pub enum Page { Ryde, Bike, Lean, Voice, Console, Tuning, Debug }
+pub enum Page { Ryde, Bike, Lean, Voice, Console, Tuning, Experimental, Debug }
 
 pub enum Msg {
     Tick
@@ -18,6 +18,13 @@ pub enum Msg {
     Gesture
     GestureButton { button: u32 }
     TryGesture
+    Detect
+    Force { to: Option<ride.Scene> }
+    /// Goes on to the next of: by itself, bike, on foot, car.
+    NextForce
+    LeanLooks { on: bool }
+    Teach { scene: ride.Scene }
+    Unteach
     Voice
     German { on: bool }
     Command { at: u64, change: Change }
@@ -69,7 +76,7 @@ pub enum Change {
 }
 
 /// The pages in the order of the side bar, opened with Command and their number.
-pub const PAGES: [(Page, str); 7] = [(Page.Ryde, "Ryde"), (Page.Bike, "Bike"), (Page.Lean, "Lean"), (Page.Voice, "Voice controls"), (Page.Console, "PS5"), (Page.Tuning, "Tuning"), (Page.Debug, "Bluetooth debug")]
+pub const PAGES: [(Page, str); 8] = [(Page.Ryde, "Ryde"), (Page.Bike, "Bike"), (Page.Lean, "Lean"), (Page.Voice, "Voice controls"), (Page.Console, "PS5"), (Page.Tuning, "Tuning"), (Page.Experimental, "Experimental"), (Page.Debug, "Bluetooth debug")]
 
 /// Starts on a page or with a simulated bike: `--page PS5 --preset Sprint --lean 12`. `--search IP` looks for consoles only there. `--start` begins the Ryde at once.
 pub fn App.launch(mut s: App, args: [str]) {
@@ -97,8 +104,12 @@ pub enum Dial {
     /// How long the command being edited holds its buttons.
     CommandMs
     VoiceCooldown
+    SceneEvery, SceneChecks
     Bitrate
 }
+
+/// Pictures taken for each lesson.
+pub const TEACH: u64 = 5
 
 pub struct App {
     pub page: Page = .Ryde
@@ -123,6 +134,16 @@ pub struct App {
     /// The picture `gesture` last took in.
     pub looked_at: u64 = 0
     pub gesture: ride.Gesture = ride.Gesture {}
+    pub scout: ride.Scout = ride.Scout {}
+    /// Where the character is, as far as the pedals are concerned.
+    pub scene: ride.Scene = .Bike
+    pub look: mac.Look = mac.Look {}
+    pub lessons: Vec<ride.Lesson> = []
+    pub model: ride.Model = ride.Model {}
+    /// The scene being taught, and how many more pictures of it are wanted.
+    pub teaching: ride.Scene = .Bike
+    pub teach_left: u64 = 0
+    pub unsaved_lessons: bool = false
     pub voice: ride.Voice = ride.Voice {}
     pub mic: i32 = mac.MIC_OFF
     pub mic_level: f64 = 0.0
@@ -170,6 +191,7 @@ pub fn App.dial(s: App, d: Dial) -> f64 {
         .GestureShow => s.settings.gesture.show_ms, .GesturePress => s.settings.gesture.press_ms, .GestureCooldown => s.settings.gesture.cooldown_ms
         .CommandMs => if s.editing is .Some(i) && i < s.settings.voice.commands.len() { s.settings.voice.commands[i].ms } else { 0.0 }
         .VoiceCooldown => s.settings.voice.cooldown_ms
+        .SceneEvery => s.settings.scene.every_ms / 1000.0, .SceneChecks => s.settings.scene.checks
         .Bitrate => s.settings.video.kbps.to_f64() / 1000.0
     }
 }
@@ -204,6 +226,8 @@ priv fn App.turn(mut s: App, d: Dial, x: f64) {
         .GestureCooldown => { s.settings.gesture.cooldown_ms = x }
         .CommandMs => { if s.editing is .Some(i) && i < s.settings.voice.commands.len() { s.settings.voice.commands[i].ms = x } }
         .VoiceCooldown => { s.settings.voice.cooldown_ms = x }
+        .SceneEvery => { s.settings.scene.every_ms = x * 1000.0 }
+        .SceneChecks => { s.settings.scene.checks = x }
         .Bitrate => { s.settings.video.kbps = std.f64.round(x * 1000.0).to_u32() }
     }
     s.unsaved = true
@@ -215,7 +239,9 @@ pub fn App.advance(mut s: App, dt_ms: f64) {
         s.ryde.lean.observe(pose_of(s.landmarks).map { move p => ride.pose_angle(p, s.landmarks.aspect) })
     } else if s.simulate { s.ryde.lean.observe(.Some(s.sim_lean + s.ryde.lean.center)) }
     let speed = s.speed()
-    let bike = s.ryde.step(s.settings.ride, s.cadence(), speed, dt_ms)
+    // Triangle counts wherever it comes from: a controller, the keyboard or the voice.
+    s.scene = s.scout.step(s.settings.scene, s.pad.pressed(pad.TRIANGLE), s.model.ready(), dt_ms)
+    let bike = s.ryde.step_in(s.settings.ride, s.settings.scene, s.scene, s.cadence(), speed, dt_ms)
     if s.camera == mac.CAMERA_ON && s.settings.gesture.on && s.fingers.number != s.looked_at {
         s.looked_at = s.fingers.number
         s.gesture.observe(middle_finger(s.fingers, s.landmarks.aspect))
@@ -224,6 +250,24 @@ pub fn App.advance(mut s: App, dt_ms: f64) {
     s.pad = pad.merge(s.pad, s.voice.step(s.settings.voice, dt_ms))
     s.distance_m += speed / 3600.0 * dt_ms
     if speed > 0.0 || s.cadence() > 0.0 { s.moving_ms += dt_ms }
+}
+
+/// How often to look at a game picture, in milliseconds; 0 when there is nothing to learn from it.
+pub fn App.look_every(s: App) -> u32 {
+    let c = s.settings.scene
+    if !s.playing || !c.on { 0 } else if s.teach_left > 0 { 600 } else if c.force is .Some(_) || !s.model.ready() { 0 } else { std.f64.clamp(c.every_ms, 250.0, 10000.0).to_u32() }
+}
+
+/// Takes in the look that has just arrived in `look`.
+pub fn App.looked(mut s: App) {
+    if s.teach_left > 0 {
+        ride.teach(mut s.lessons, ride.Lesson.of(s.teaching, s.look.print))
+        s.teach_left -= 1
+        if s.teach_left == 0 { s.model = ride.Model.of(s.lessons); s.unsaved_lessons = true }
+        return
+    }
+    let guess = s.model.guess(s.look.print, s.look.person)
+    s.scout.look(s.settings.scene, guess)
 }
 
 /// After any change to the voice settings.
@@ -267,6 +311,8 @@ pub fn App.start(mut s: App, wake: bool) {
     if s.settings.paired is .Some(p) {
         if s.busy { return }
         s.pictures = 0
+        s.scout = ride.Scout {}
+        s.teach_left = 0
         s.playing = true
         s.stopping = false
         s.setup.passcode = false
@@ -295,6 +341,21 @@ pub fn App.on(mut s: App, move msg: Msg) {
         .Gesture => { s.settings.gesture.on = !s.settings.gesture.on; s.unsaved = true }
         .GestureButton { button } => { s.settings.gesture.buttons = s.settings.gesture.buttons ^ button; s.unsaved = true }
         .TryGesture => { s.gesture.fire() }
+        .Detect => { s.settings.scene.on = !s.settings.scene.on; s.scout = ride.Scout {}; s.unsaved = true }
+        .Force { to } => { s.settings.scene.force = to; s.unsaved = true }
+        .NextForce => {
+            if !s.settings.scene.on { return }
+            s.settings.scene.force = match s.settings.scene.force { .None => .Some(.Bike), .Some(.Bike) => .Some(.Foot), .Some(.Foot) => .Some(.Car), .Some(.Car) => .None }
+            s.unsaved = true
+        }
+        .LeanLooks { on } => { s.settings.scene.lean_looks = on; s.unsaved = true }
+        .Teach { scene } => {
+            if !s.settings.scene.on || !s.playing { return }
+            s.teaching = scene
+            s.teach_left = TEACH
+            s.scout.know(scene)
+        }
+        .Unteach => { s.lessons = []; s.model = ride.Model {}; s.teach_left = 0; s.unsaved_lessons = true }
         .Voice => { s.settings.voice.on = !s.settings.voice.on; s.heard = ""; s.voice_changed() }
         .German { on } => { s.settings.voice.german = on; s.heard = ""; s.voice_changed() }
         .Command { at, change } => s.change(at, change)

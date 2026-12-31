@@ -1,0 +1,91 @@
+/// The experimental page: telling from the game's pictures whether the character is on a bike, on foot or in a car.
+namespace app
+
+/// The scene and how sure that is, or who chose it.
+priv fn scene_text(s: App) -> str {
+    if s.teach_left > 0 { return "Learning: ${s.teaching.name()}  ${TEACH - s.teach_left} of $TEACH" }
+    if s.settings.scene.force is .Some(f) { return "${f.name()}  ·  by hand" }
+    let name = s.scene.name()
+    if !s.model.ready() { return "$name  ·  by Triangle" }
+    if s.scout.last is .Some(g) {
+        let percent = "${shown(g.sure * 100.0, 0)} %"
+        return if g.scene == s.scene { "$name  ·  $percent" } else { "$name  ·  looks like ${std.text.lower(g.scene.name())}, $percent" }
+    }
+    "$name  ·  not sure"
+}
+
+priv fn scene_lamp(mut v: ui.View<Msg>, key: str, s: App) {
+    let st = v.style(ui.Style { bg: .Some(ink(if s.teach_left > 0 { PINK } else { SOFT })), radius: 11.0 })
+    v.row(key, ui.Box { w: .Hug, pad: ui.Insets.xy(12.0, 4.0), style: st }) { mut v => text_as(mut v, "t", scene_text(s), 12.0, ui.FACE_SEMIBOLD, NIGHT) }
+}
+
+/// On top of the game: the state, and the buttons to teach.
+priv fn scene_hud(mut v: ui.View<Msg>, s: App) {
+    scene_lamp(mut v, "scene", s)
+    v.row("teach", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        soft(mut v, "label", "Teach")
+        for i in 0..ride.SCENES.len() {
+            let c = ride.SCENES[i]
+            let id = v.scope_id().child(c.1)
+            let st = v.style(ui.Style { bg: .Some(ink(RAISED)), hover_bg: .Some(ink(EDGE)), pressed_bg: .Some(ink(EDGE)), color: .Some(ink(CREAM)), radius: 6.0, pad: ui.Insets.xy(7.0, 3.0), font: font(11.0, ui.FACE_SEMIBOLD), focus_for: id })
+            v.button_styled(c.1, "${i + 1} ${["Bike", "Foot", "Car"][i]}", st, .Teach { scene: c.0 })
+            v.describe_label("Teach: ${std.text.lower(c.1)} now")
+        }
+    }
+}
+
+priv fn scene_page(mut v: ui.View<Msg>, s: App) {
+    let c = s.settings.scene
+    title(mut v, "title", "Experimental")
+    panel(mut v, "detect", "Auto bike detection", .Fill) { mut v =>
+        toggle(mut v, "on", "Notice when you get off the bike or into a car, and change what pedalling does", c.on, .Detect)
+        for line in [
+            ("On the bike", "Pedalling is R2, fast pedalling sprints, leaning steers.")
+            ("On foot", "Pedalling walks, runs and sprints with the left stick and L3. Leaning ${if c.lean_looks { "turns the camera" } else { "steps sideways" }}.")
+            ("In a car", "Pedalling is the throttle, leaning steers.")
+        ] {
+            v.row(line.0, ui.Box { gap: 10.0 }) { mut v =>
+                v.col("n", ui.Box { w: fixed(90.0) }) { mut v => text_as(mut v, "t", line.0, 12.0, ui.FACE_SEMIBOLD, CREAM) }
+                soft(mut v, "what", line.1)
+            }
+        }
+    }
+    if !c.on { return }
+    panel(mut v, "now", "Now", .Fill) { mut v =>
+        v.row("line", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            button(mut v, "auto", "Auto", if c.force is .None { .Chosen } else { .Plain }, .Force { to: .None })
+            for x in [(ride.Scene.Bike, "Bike"), (ride.Scene.Foot, "On foot"), (ride.Scene.Car, "Car")] {
+                button(mut v, x.1, x.1, if c.force is .Some(f) && f == x.0 { .Chosen } else { .Plain }, .Force { to: .Some(x.0) })
+            }
+            v.spacer("gap", .Fill, fixed(1.0))
+            scene_lamp(mut v, "lamp", s)
+        }
+        soft(mut v, "key", "Y changes this while you ryde.")
+        v.row("dials", ui.Box { gap: 24.0 }) { mut v =>
+            dial(mut v, s, .SceneEvery, "Look at the game every", "s", 0.5, 5.0, 0.5, 260.0)
+            dial(mut v, s, .SceneChecks, "Looks that have to agree", "", 1.0, 6.0, 1.0, 260.0)
+        }
+        v.row("lean", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            body(mut v, "label", "Leaning on foot")
+            v.spacer("gap", fixed(8.0), fixed(1.0))
+            button(mut v, "look", "Turns the camera", if c.lean_looks { .Chosen } else { .Plain }, .LeanLooks { on: true })
+            button(mut v, "step", "Steps sideways", if c.lean_looks { .Plain } else { .Chosen }, .LeanLooks { on: false })
+        }
+    }
+    panel(mut v, "teach", "Teach it your game", .Fill) { mut v =>
+        soft(mut v, "how", "While you ryde, press 1 on the bike, 2 on foot and 3 in a car, or click the buttons over the game. Each time it learns from $TEACH pictures.")
+        soft(mut v, "more", "Do it a few times: by day and night, in different places, and on foot next to a parked bike or car. Until it knows two of them, it goes by Triangle alone.")
+        v.row("known", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            for x in ride.SCENES {
+                v.col(x.1, ui.Box { w: fixed(130.0), gap: 2.0 }) { mut v =>
+                    soft(mut v, "label", "Teach: ${std.text.lower(x.1)}")
+                    text_as(mut v, "n", "${ride.lessons_for(s.lessons, x.0)} of ${ride.LESSONS_MAX}", 16.0, ui.FACE_TABULAR_MONO, CREAM)
+                }
+            }
+            v.spacer("gap", .Fill, fixed(1.0))
+            if !s.lessons.is_empty() { button(mut v, "forget", "Forget it all", .Plain, .Unteach) }
+        }
+        if s.look.ms > 0.0 { soft(mut v, "cost", "The last look took ${shown(s.look.ms, 1)} ms in the background.") }
+        soft(mut v, "private", "Pictures stay on this Mac and are not saved, only 768 numbers for each.")
+    }
+}

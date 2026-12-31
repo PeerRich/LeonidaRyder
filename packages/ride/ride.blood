@@ -12,6 +12,19 @@ pub struct Ryde {
     pub drive: Drive = Drive {}
     pub lean: Lean = Lean {}
     pub out: DriveOutput = DriveOutput {}
+    walk: Walk = Walk {}
+}
+
+/// The same pedals and lean for wherever the character is.
+pub fn Ryde.step_in(mut r: Ryde, c: Config, s: SceneConfig, scene: Scene, cadence: f64, speed: f64, dt_ms: f64) -> pad.State {
+    let bike = r.step(c, cadence, speed, dt_ms)
+    if scene != .Foot { r.walk = Walk {} }
+    match scene {
+        .Bike => bike
+        // Cross is the handbrake there.
+        .Car => pad.State { buttons: bike.buttons & ~pad.CROSS, ..bike }
+        .Foot => r.walk.step(s, r.out, r.lean.steer, std.f64.clamp(dt_ms, 0.0, 250.0))
+    }
 }
 
 pub fn Ryde.step(mut r: Ryde, c: Config, cadence: f64, speed: f64, dt_ms: f64) -> pad.State {

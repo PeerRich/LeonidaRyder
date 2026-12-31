@@ -120,3 +120,25 @@ pub extern service Voice {
     /// Copies the next transcript into `out`: its number, a tab and all words so far. 0 when there is none.
     fn next(mut out: [u8]) -> u64 = "lr_voice_next"
 }
+
+/// What Vision makes of one game picture.
+@repr(C)
+@derive(Copy)
+pub struct Look {
+    pub number: u64 = 0
+    /// Height of the tallest person in the middle, as a share of the picture. 0 without one.
+    pub person: f64 = 0.0
+    /// How long it took, and how much of that on the processor, in milliseconds.
+    pub ms: f64 = 0.0
+    pub cpu_ms: f64 = 0.0
+    /// Pictures that look alike have prints that point the same way.
+    pub print: [f32; 768] = [0.0; 768]
+}
+
+/// Looks at some of the pictures that `Video` decodes, on a queue of its own.
+pub extern service Scene {
+    /// One picture in this many milliseconds; 0 stops.
+    fn watch(every_ms: u32) = "lr_scene_watch"
+    /// Copies the newest look; false if it was already taken.
+    fn next(mut out: Look) -> bool = "lr_scene_next"
+}

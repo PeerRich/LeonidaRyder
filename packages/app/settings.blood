@@ -7,6 +7,7 @@ pub struct Settings {
     pub video: rp.VideoProfile = rp.VideoProfile {}
     pub gesture: ride.GestureConfig = ride.GestureConfig {}
     pub voice: ride.VoiceConfig = ride.VoiceConfig {}
+    pub scene: ride.SceneConfig = ride.SceneConfig {}
     pub host: str = ""
     pub account_id: str = ""
     pub passcode: str = ""
@@ -36,4 +37,15 @@ pub fn Settings.save(s: Settings) -> bool needs { std.sys.Env, std.sys.Fs } {
     let dir = folder()
     let _ = try { std.sys.Fs.create_dir_mode(dir, 0o700)? } catch { _ => {} }
     try { std.sys.Fs.write_atomic("$dir/settings.json", std.bytes.of_str(std.json.encode(s)))?; true } catch { _ => false }
+}
+
+/// What was taught about the game's pictures, in a file of its own because it is long.
+pub fn load_lessons() -> Vec<ride.Lesson> needs { std.sys.Env, std.sys.Fs } {
+    try { std.json.decode<Vec<ride.Lesson>>(std.sys.Fs.read_text("${folder()}/scenes.json")?)? } catch { _ => [] }
+}
+
+pub fn save_lessons(all: Vec<ride.Lesson>) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let dir = folder()
+    let _ = try { std.sys.Fs.create_dir_mode(dir, 0o700)? } catch { _ => {} }
+    try { std.sys.Fs.write_atomic("$dir/scenes.json", std.bytes.of_str(std.json.encode(all)))?; true } catch { _ => false }
 }

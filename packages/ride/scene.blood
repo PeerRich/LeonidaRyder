@@ -1,0 +1,255 @@
+/// Works out whether the character is on a bike, on foot or in a car, and what pedalling and leaning do there.
+/// See docs/auto-detection.md for why it works this way.
+namespace ride
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Scene { Bike, Foot, Car }
+
+pub const SCENES: [(Scene, str); 3] = [(Scene.Bike, "On the bike"), (Scene.Foot, "On foot"), (Scene.Car, "In a car")]
+
+pub fn Scene.name(s: Scene) -> str { SCENES[place(s)].1.clone() }
+priv fn place(s: Scene) -> u64 { match s { .Bike => 0, .Foot => 1, .Car => 2 } }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct SceneConfig {
+    /// Off: always the bike.
+    pub on: bool = false
+    /// Chosen by hand; nothing means by itself.
+    pub force: Option<Scene> = .None
+    pub every_ms: f64 = 1500.0
+    /// So many confident pictures in a row have to agree.
+    pub checks: f64 = 3.0
+    /// On foot, leaning turns the camera; otherwise it steps sideways.
+    pub lean_looks: bool = true
+}
+
+/// Numbers in a feature print.
+pub const PRINT: u64 = 768
+
+/// What was taught, as the prints of game pictures. Each number is one byte, in Base64.
+@derive(Eq, std.Json)
+pub struct Lesson { pub scene: Scene = .Bike, pub print: str = "" }
+
+/// Newer pictures push out the oldest beyond this many for each scene.
+pub const LESSONS_MAX: u64 = 24
+
+/// A picture unlike everything taught, such as the map or a menu, says nothing. Over 79 GTA 6 pictures, menus reached at
+/// most 0.48 and 95 % of the others at least 0.49.
+priv const LIKENESS: f64 = 0.5
+/// How far the best scene has to be ahead of the second.
+priv const AHEAD: f64 = 0.25
+/// What a person in the middle, or nobody there, adds to a scene.
+priv const PERSON: f64 = 0.2
+/// On foot the character fills at least this share of the picture's height.
+priv const TALL: f64 = 0.4
+
+priv fn dot(a: [f64], b: [f64]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0..std.num.min(a.len(), b.len()) { sum += a[i] * b[i] }
+    sum
+}
+
+priv fn unit(v: Vec<f64>) -> Vec<f64> {
+    let n = std.f64.sqrt(dot(v, v))
+    if n > 0.0 { [x / n for x in v] } else { v.clone() }
+}
+
+priv fn less(a: [f64], b: [f64]) -> Vec<f64> { [a[i] - b[i] for i in 0..a.len()] }
+
+priv fn mean(all: Vec<Vec<f64>>) -> Vec<f64> {
+    let sum = Vec.filled<f64>(PRINT, 0.0)
+    for v in all { for i in 0..PRINT { sum[i] += v[i] } }
+    let n = std.num.max(all.len(), 1).to_f64()
+    [x / n for x in sum]
+}
+
+pub fn Lesson.of(scene: Scene, print: [f32]) -> Lesson {
+    let v = unit([x.to_f64() for x in print])
+    let top: f64 = 0.0
+    for x in v { top = std.f64.max(top, std.f64.abs(x)) }
+    let scale = if top > 0.0 { 127.0 / top } else { 0.0 }
+    let bytes: Vec<u8> = [(std.f64.round(x * scale) + 128.0).to_u8() for x in v]
+    Lesson { scene, print: std.enc.base64_str(bytes, .Standard) }
+}
+
+pub fn Lesson.vector(l: Lesson) -> Option<Vec<f64>> {
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(l.print), .Standard) ?? []
+    if bytes.len() != PRINT { return .None }
+    .Some(unit([b.to_f64() - 128.0 for b in bytes]))
+}
+
+/// Adds a lesson and forgets the oldest of that scene if there are too many.
+pub fn teach(mut all: Vec<Lesson>, move l: Lesson) {
+    let scene = l.scene
+    all.push(move l)
+    let n: u64 = 0
+    for x in all { if x.scene == scene { n += 1 } }
+    if n <= LESSONS_MAX { return }
+    let kept: Vec<Lesson> = []
+    let skipped = false
+    for x in all { if x.scene == scene && !skipped { skipped = true } else { kept.push(x.clone()) } }
+    all = kept
+}
+
+pub fn lessons_for(all: Vec<Lesson>, scene: Scene) -> u64 {
+    let n: u64 = 0
+    for l in all { if l.scene == scene { n += 1 } }
+    n
+}
+
+/// The lessons, ready to compare with.
+pub struct Model {
+    samples: Vec<Vec<f64>> = []
+    /// Between all scenes.
+    middle: Vec<f64> = []
+    /// For each taught scene the direction from the middle to it.
+    ways: Vec<(Scene, Vec<f64>)> = []
+}
+
+pub fn Model.of(lessons: Vec<Lesson>) -> Model {
+    let m = Model {}
+    let means: Vec<(Scene, Vec<f64>)> = []
+    let bare: Vec<Vec<f64>> = []
+    for s in SCENES {
+        let mine: Vec<Vec<f64>> = []
+        for l in lessons { if l.scene == s.0 && l.vector() is .Some(v) { mine.push(v.clone()); m.samples.push(v.clone()) } }
+        if mine.is_empty() { continue }
+        let c = mean(mine)
+        bare.push(c.clone())
+        means.push((s.0, c))
+    }
+    if means.is_empty() { return m }
+    m.middle = mean(bare)
+    for c in means { m.ways.push((c.0, unit(less(c.1, m.middle)))) }
+    m
+}
+
+/// Telling scenes apart takes two of them.
+pub fn Model.ready(m: Model) -> bool { m.ways.len() >= 2 }
+
+@derive(Copy, Eq, Show)
+pub struct Guess {
+    pub scene: Scene
+    /// 0 to 1. At `SURE_ENOUGH` it counts.
+    pub sure: f64
+}
+
+pub const SURE_ENOUGH: f64 = 0.5
+
+/// Nothing if the picture looks like none of the lessons. `person` is the height of somebody in the middle, or 0.
+pub fn Model.guess(m: Model, print: [f32], person: f64) -> Option<Guess> {
+    if !m.ready() || print.len() != PRINT { return .None }
+    let v = unit([x.to_f64() for x in print])
+    let likeness: f64 = -1.0
+    for s in m.samples { likeness = std.f64.max(likeness, dot(v, s)) }
+    if !(likeness >= LIKENESS) { return .None }
+    let x = unit(less(v, m.middle))
+    let best = Guess { scene: .Bike, sure: -9.0 }
+    let second: f64 = -9.0
+    for w in m.ways {
+        let score = dot(x, w.1)
+        // Nobody stands in the middle when driving a car, and nearly always somebody does on foot.
+        if w.0 == .Foot { score += if person >= TALL { PERSON } else if person <= 0.0 { -PERSON / 2.0 } else { 0.0 } }
+        if w.0 == .Car { score += if person >= TALL { -PERSON } else if person <= 0.0 { PERSON / 2.0 } else { 0.0 } }
+        if score > best.sure { second = best.sure; best = Guess { scene: w.0, sure: score } } else { second = std.f64.max(second, score) }
+    }
+    best.sure = std.f64.clamp((best.sure - second) / AHEAD * SURE_ENOUGH, 0.0, 1.0)
+    .Some(best)
+}
+
+/// Follows the scene over time. One picture never decides alone, except right after Triangle.
+@derive(Copy)
+pub struct Scout {
+    pub scene: Scene = .Bike
+    pub last: Option<Guess> = .None
+    /// The vehicle to be back in after getting on again.
+    vehicle: Scene = .Bike
+    streak: u64 = 0
+    streak_of: Scene = .Bike
+    triangle: bool = false
+    triangle_ms_ago: f64 = 1.0e9
+    /// Triangle was pressed on foot: it may have been to get on something.
+    getting_on: bool = false
+    /// Triangle was pressed in a vehicle, so the character has just got off.
+    got_off: bool = false
+}
+
+/// After getting off, the vehicle is still in the middle of the picture for a moment.
+priv const OFF_MS: f64 = 2500.0
+/// How long getting on takes when nothing has been taught, and how long afterwards one picture is enough.
+priv const ON_MS: f64 = 1500.0
+priv const NEAR_MS: f64 = 8000.0
+
+priv fn Scout.go(mut s: Scout, to: Scene) {
+    s.scene = to
+    if to != .Foot { s.vehicle = to }
+    s.streak = 0
+    s.getting_on = false
+}
+
+/// Sets the scene for certain, as when somebody has just taught it.
+pub fn Scout.know(mut s: Scout, scene: Scene) { s.go(scene); s.got_off = false }
+
+/// Takes in what one picture looks like.
+pub fn Scout.look(mut s: Scout, c: SceneConfig, guess: Option<Guess>) {
+    s.last = guess
+    if guess is .Some(g) && g.sure >= SURE_ENOUGH {
+        if s.got_off && s.triangle_ms_ago < OFF_MS { return }
+        s.streak = if s.streak > 0 && g.scene == s.streak_of { s.streak + 1 } else { 1 }
+        s.streak_of = g.scene
+        if g.scene == s.scene { return }
+        let enough = if s.getting_on && s.triangle_ms_ago < NEAR_MS { 1.0 } else { c.checks }
+        if s.streak.to_f64() >= enough { s.go(g.scene) }
+    } else { s.streak = 0 }
+}
+
+/// Advances by `dt_ms`. `triangle` is whether it is held, `taught` whether pictures can tell. Answers with the scene.
+pub fn Scout.step(mut s: Scout, c: SceneConfig, triangle: bool, taught: bool, dt_ms: f64) -> Scene {
+    s.triangle_ms_ago += std.f64.clamp(dt_ms, 0.0, 250.0)
+    if triangle && !s.triangle {
+        s.triangle_ms_ago = 0.0
+        // In a vehicle Triangle always gets off. At once, because R2 is the trigger of a gun on foot.
+        s.got_off = s.scene != .Foot
+        if s.got_off { s.go(.Foot) } else { s.getting_on = true }
+    }
+    s.triangle = triangle
+    // On foot it also opens doors. Without lessons there is nothing better to go by.
+    if s.getting_on && !taught && s.triangle_ms_ago >= ON_MS { let back = s.vehicle; s.go(back) }
+    if !c.on { return .Bike }
+    c.force ?? s.scene
+}
+
+/// On foot: how far the stick is pushed for walking and running, and how often L3 was clicked to get there.
+@derive(Copy)
+pub struct Walk { gear: u64 = 0, clicks: u64 = 0, click_ms: f64 = 0.0 }
+
+priv const WALK: f64 = 0.55
+/// Pedalling this hard, as a share of full throttle, runs. It takes a little less to keep running.
+priv const RUN: f64 = 0.7
+priv const RUN_ON: f64 = 0.6
+/// One press or release of L3.
+priv const CLICK_MS: f64 = 90.0
+/// Full tilt of the camera stick spins too fast to walk straight.
+priv const LOOK: f64 = 0.6
+
+/// GTA 6's Default controls: L3 runs, and L3 again sprints.
+pub fn Walk.step(mut w: Walk, c: SceneConfig, drive: DriveOutput, steer: f64, dt_ms: f64) -> pad.State {
+    let gear: u64 = if drive.throttle <= 0.0 { 0 } else if drive.tap_hz > 0.0 { 3 } else if drive.throttle >= RUN || (w.gear >= 2 && drive.throttle >= RUN_ON) { 2 } else { 1 }
+    if gear > w.gear && gear >= 2 { w.clicks += gear - std.num.max(w.gear, 1) }
+    if gear < 2 { w.clicks = 0; w.click_ms = 0.0 }
+    w.gear = gear
+    let down = false
+    if w.clicks > 0 {
+        down = w.click_ms < CLICK_MS
+        w.click_ms += dt_ms
+        if w.click_ms >= CLICK_MS * 2.0 { w.click_ms = 0.0; w.clicks -= 1 }
+    }
+    let ahead: f64 = if gear == 0 { 0.0 } else if gear == 1 { WALK } else { 1.0 }
+    pad.State {
+        buttons: if down { pad.L3 } else { 0 }
+        // On the wire a stick pushed up is negative.
+        left_y: pad.axis(-ahead)
+        left_x: if c.lean_looks { 0 } else { pad.axis(steer) }
+        right_x: if c.lean_looks { pad.axis(steer * LOOK) } else { 0 }
+    }
+}

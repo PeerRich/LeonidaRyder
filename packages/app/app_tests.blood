@@ -235,3 +235,86 @@ test "app: the last spoken command shows over the game" {
         if said.is_empty() { assert w.slab.v.decl.find(lamp) is .None } else { assert w.a11y.speak(lamp).contains("Bunny hop") }
     }
 }
+
+/// Plays with a look whose print points one way.
+priv fn show_look(mut s: App, way: u64, times: u64) {
+    for n in 0..times {
+        s.look.number += 1
+        for i in 0..768u64 { s.look.print[i] = if i / 40 == way { 1.0 } else if i / 40 == 5 + n { 0.4 } else { 0.02 } }
+        s.look.person = 0.3
+        s.looked()
+        after(mut s, 400)
+    }
+}
+
+test "app: taught by hand, it notices getting off the bike and into a car" {
+    let s = App { playing: true, pictures: 1 }
+    s.on(.Pick { preset: .Fast })
+    // Off by default: always the bike, and no picture is looked at.
+    s.on(.Teach { scene: .Foot })
+    assert s.look_every() == 0 && s.teach_left == 0
+    s.on(.Detect)
+    assert s.look_every() == 0 && !s.model.ready()
+    for x in [(ride.Scene.Bike, 0u64), (ride.Scene.Foot, 1u64), (ride.Scene.Car, 2u64)] {
+        s.on(.Teach { scene: x.0 })
+        assert s.look_every() == 600 && scene_text(s).contains("Learning")
+        show_look(mut s, x.1, TEACH)
+        assert s.scene == x.0 && s.teach_left == 0
+    }
+    assert s.lessons.len() == 3 * TEACH && s.unsaved_lessons && s.model.ready() && s.look_every() == 1500
+    show_look(mut s, 0, 3)
+    after(mut s, 1000)
+    assert s.scene == .Bike && s.pad.r2 > 200
+    show_look(mut s, 1, 2)
+    assert s.scene == .Bike
+    show_look(mut s, 1, 1)
+    assert s.scene == .Foot && s.pad.r2 == 0 && s.pad.left_y < -30000
+    // "Pick up" still presses Triangle on foot, and then one look is enough.
+    s.on(.Voice)
+    s.hear_voice("1\tpick up")
+    s.advance(8.0)
+    assert s.pad.pressed(pad.TRIANGLE)
+    after(mut s, 400)
+    show_look(mut s, 0, 1)
+    assert s.scene == .Bike && s.pad.r2 > 0
+    // By hand.
+    s.on(.NextForce)
+    s.on(.NextForce)
+    s.advance(8.0)
+    assert s.settings.scene.force is .Some(.Foot) && s.scene == .Foot && s.look_every() == 0
+    s.on(.Force { to: .None })
+    s.on(.Turn { dial: .SceneEvery, to: 2.0 })
+    assert s.look_every() == 2000
+    let back = std.json.decode<Settings>(std.json.encode(s.settings)) catch { _ => Settings {} }
+    assert back.scene == s.settings.scene && back.scene.on
+    let lessons = std.json.decode<Vec<ride.Lesson>>(std.json.encode(s.lessons)) catch { _ => [] }
+    assert lessons == s.lessons
+    s.on(.Unteach)
+    assert s.lessons.is_empty() && !s.model.ready() && s.look_every() == 0
+    s.on(.Detect)
+    s.advance(8.0)
+    assert s.scene == .Bike
+}
+
+test "app: getting off lets go of R2 at once" {
+    let s = App { playing: true, pictures: 1 }
+    s.on(.Pick { preset: .Fast })
+    s.on(.Detect)
+    after(mut s, 1000)
+    assert s.pad.r2 > 200
+    s.hands = pad.State { buttons: pad.TRIANGLE }
+    after(mut s, 16)
+    assert s.pad.r2 == 0 && s.scene == .Foot
+}
+
+test "app: the keys and the lamp for the scene over the game" {
+    let s = App { playing: true, pictures: 1 }
+    s.on(.Detect)
+    assert press(mut s, .Char { ch: 0x79 }, ui.Mods {}) && s.settings.scene.force is .Some(.Bike)
+    assert press(mut s, .Char { ch: 0x33 }, ui.Mods {}) && s.teaching == .Car && s.teach_left == TEACH
+    s.teach_left = 0
+    let w = ui.Scene.open<Msg>(1024, 1180.0, 780.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.a11y.speak(ui.key("stage").child("over").child("line").child("small").child("scene").child("t")).contains("On the bike")
+}

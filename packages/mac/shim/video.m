@@ -7,6 +7,8 @@
 #include <os/lock.h>
 #include <stdint.h>
 
+void lr_scene_offer(CVPixelBufferRef picture);
+
 static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
 static CVPixelBufferRef newest;
 static uint32_t frames, failures;
@@ -28,6 +30,7 @@ static void on_frame(void *a, void *b, OSStatus status, VTDecodeInfoFlags f, CVI
     }
     os_unfair_lock_unlock(&lock);
     if (old) CVPixelBufferRelease(old);
+    if (status == noErr && image) lr_scene_offer(image);
 }
 
 typedef struct { const uint8_t *p; size_t n; } Unit;

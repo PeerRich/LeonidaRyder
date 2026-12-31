@@ -72,7 +72,7 @@ priv fn hands(mut s: App) needs { mac.Input } {
 pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost
-        mac.Video, mac.Audio, mac.Bluetooth, mac.Camera, mac.Input, mac.Web, mac.Voice
+        mac.Video, mac.Audio, mac.Bluetooth, mac.Camera, mac.Input, mac.Web, mac.Voice, mac.Scene
     } {
         let wheel = std.sync.Shared.new_mutex<Wheel>(Wheel {})
         defer std.sync.Shared.release_mutex(move wheel)
@@ -84,6 +84,8 @@ pub fn main() -> u8 {
         defer std.sync.Sink.release(move sink)
 
         let s = App { settings: Settings.load() }
+        s.lessons = load_lessons()
+        s.model = ride.Model.of(s.lessons)
         s.simulate = s.settings.bike.is_empty()
         s.setup.host = s.settings.host.clone()
         s.setup.step = next_step(s.settings)
@@ -112,7 +114,7 @@ pub fn main() -> u8 {
 }
 
 priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, wheel: std.sync.Shared<std.sync.Mutex<Wheel>>)
-    needs { ui.WindowHost, ui.MacUnsafeHost, mac.Video, mac.Bluetooth, mac.Camera, mac.Input, mac.Web, mac.Voice, std.sys.Clock, std.sys.Fs, std.sys.Env }
+    needs { ui.WindowHost, ui.MacUnsafeHost, mac.Video, mac.Bluetooth, mac.Camera, mac.Input, mac.Web, mac.Voice, mac.Scene, std.sys.Clock, std.sys.Fs, std.sys.Env }
 {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
@@ -122,6 +124,7 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
     let webcam = false
     let fingers = false
     let awake = false
+    let every: u32 = 0
     let save_at: u64 = 0
     loop {
         let more = r.next(mut s,
@@ -156,6 +159,8 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
         if s.settings.gesture.on != fingers { fingers = s.settings.gesture.on; mac.Camera.watch_hands(fingers) }
         if webcam && fingers { mac.Camera.hands(mut s.fingers) }
         listen(mut s, mut buffer)
+        if s.look_every() != every { every = s.look_every(); mac.Scene.watch(every) }
+        if every != 0 && mac.Scene.next(mut s.look) { s.looked() }
         hands(mut s)
         s.advance(dt)
         s.look_around()
@@ -175,6 +180,7 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
             let picture = mac.Camera.take()
             if picture != 0 { show(mut r, PREVIEW, picture) }
         }
+        if s.unsaved_lessons { s.unsaved_lessons = false; if !save_lessons(s.lessons) { s.not_saved() } }
         if s.unsaved && save_at == 0 { save_at = s.now_ms + 500 }
         if save_at != 0 && s.now_ms >= save_at { save_at = 0; s.unsaved = false; keep(mut s) }
     }
@@ -182,8 +188,10 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
 }
 
 priv fn keep(mut s: App) needs { std.sys.Env, std.sys.Fs } {
-    if !s.settings.save() { s.trouble = .Some(Trouble { title: "The settings could not be saved", help: "Check that this Mac has free disk space." }) }
+    if !s.settings.save() { s.not_saved() }
 }
+
+priv fn App.not_saved(mut s: App) { s.trouble = .Some(Trouble { title: "The settings could not be saved", help: "Check that this Mac has free disk space." }) }
 
 priv fn show(mut r: ui.app.Runner<ui.app.Main, Msg>, slot: u32, picture: u64) needs { ui.WindowHost, ui.MacUnsafeHost, mac.Video } {
     let _ = r.with_window(ui.app.MAIN) { mut w => if ui.ExternalSlot.new(slot) is .Some(e) { let _ = w.bind_external(e, .PixelBuffer, picture, true) } }

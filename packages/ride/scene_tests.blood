@@ -1,0 +1,161 @@
+namespace ride
+
+/// A print that points along one of a few directions, with a little of others.
+priv fn print_of(way: u64, other: u64, share: f64) -> Vec<f32> {
+    let v = Vec.filled<f32>(PRINT, 0.02)
+    for i in 0..40u64 { v[way * 40 + i] = 1.0; v[other * 40 + i] += share.to_f32() }
+    v
+}
+
+priv fn taught() -> Vec<Lesson> {
+    let all: Vec<Lesson> = []
+    for s in SCENES { for k in 0..3u64 { teach(mut all, Lesson.of(s.0, print_of(place(s.0), 5 + k, 0.4))) } }
+    all
+}
+
+priv fn yes(scene: Scene) -> Option<Guess> { .Some(Guess { scene, sure: 0.8 }) }
+priv const MAYBE: Option<Guess> = .Some(Guess { scene: .Car, sure: 0.3 })
+priv fn on() -> SceneConfig { SceneConfig { on: true } }
+
+test "scene: lessons are recognised, menus and mixtures are not" {
+    let m = Model.of(taught())
+    assert m.ready()
+    for s in SCENES {
+        if m.guess(print_of(place(s.0), 9, 0.5), 0.3) is .Some(g) { assert g.scene == s.0 && g.sure >= SURE_ENOUGH } else { assert false }
+    }
+    // Nothing like it was taught.
+    assert m.guess(print_of(15, 16, 0.5), 0.3) is .None
+    // Half bike, half car.
+    if m.guess(print_of(0, 2, 1.0), 0.3) is .Some(g) { assert g.sure < SURE_ENOUGH }
+    // A tall person in the middle speaks for walking, nobody at all for driving.
+    if m.guess(print_of(1, 2, 0.8), 0.6) is .Some(tall) && m.guess(print_of(1, 2, 0.8), 0.0) is .Some(nobody) { assert tall.scene == .Foot && nobody.sure < tall.sure } else { assert false }
+    assert !Model.of([]).ready() && Model.of([]).guess(print_of(0, 9, 0.5), 0.0) is .None
+    assert !Model.of([Lesson.of(.Bike, print_of(0, 9, 0.5))]).ready()
+    // Damaged files.
+    assert !Model.of([Lesson { print: "???" }, Lesson { scene: .Foot, print: "AAAA" }]).ready()
+}
+
+test "scene: lessons survive saving, and only the newest are kept" {
+    let l = Lesson.of(.Car, print_of(2, 9, 0.5))
+    let v = l.vector() ?? []
+    assert dot(v, unit([x.to_f64() for x in print_of(2, 9, 0.5)])) > 0.999
+    let all: Vec<Lesson> = [Lesson.of(.Foot, print_of(1, 9, 0.5))]
+    for i in 0..30u64 { teach(mut all, Lesson.of(.Bike, print_of(0, 9, i.to_f64() / 30.0))) }
+    assert lessons_for(all, .Bike) == LESSONS_MAX && lessons_for(all, .Foot) == 1 && lessons_for(all, .Car) == 0
+    assert all[all.len() - 1] == Lesson.of(.Bike, print_of(0, 9, 29.0 / 30.0))
+}
+
+test "scene: only several pictures in a row change it" {
+    let s = Scout {}
+    for g in [yes(.Foot), yes(.Foot), yes(.Bike), yes(.Foot), yes(.Foot), MAYBE, yes(.Foot), yes(.Car), yes(.Foot), .None, yes(.Foot), yes(.Foot)] {
+        s.look(on(), g)
+        assert s.step(on(), false, true, 100.0) == .Bike
+    }
+    s.look(on(), yes(.Foot))
+    assert s.step(on(), false, true, 100.0) == .Foot
+    // As many as were asked for.
+    let one = SceneConfig { on: true, checks: 1.0 }
+    s.look(one, yes(.Car))
+    assert s.scene == .Car
+}
+
+test "scene: Triangle gets off at once, and pictures of the bike beside you do not undo it" {
+    let s = Scout {}
+    assert s.step(on(), true, true, 8.0) == .Foot
+    for _ in 0..4u64 { s.look(on(), yes(.Bike)); assert s.step(on(), true, true, 200.0) == .Foot }
+    // Still on the bike after all: the pictures win in the end.
+    for _ in 0..10u64 { let _ = s.step(on(), false, true, 250.0) }
+    s.look(on(), yes(.Bike))
+    s.look(on(), yes(.Bike))
+    assert s.scene == .Foot
+    s.look(on(), yes(.Bike))
+    assert s.scene == .Bike
+}
+
+test "scene: after Triangle on foot one picture is enough to get on, and a door changes nothing" {
+    let s = Scout { scene: .Foot }
+    let _ = s.step(on(), true, true, 8.0)
+    s.look(on(), yes(.Foot))
+    for _ in 0..12u64 { assert s.step(on(), false, true, 250.0) == .Foot }
+    s.look(on(), yes(.Car))
+    assert s.step(on(), false, true, 8.0) == .Car
+    // Much later it takes several again.
+    s = Scout { scene: .Foot }
+    let _ = s.step(on(), true, true, 8.0)
+    for _ in 0..40u64 { let _ = s.step(on(), false, true, 250.0) }
+    s.look(on(), yes(.Car))
+    assert s.scene == .Foot
+}
+
+test "scene: without lessons Triangle alone gets off and back on, in the vehicle from before" {
+    let s = Scout { }
+    s.know(.Car)
+    // Held for long it still counts once.
+    for _ in 0..20u64 { assert s.step(on(), true, false, 100.0) == .Foot }
+    let _ = s.step(on(), false, false, 100.0)
+    assert s.step(on(), true, false, 8.0) == .Foot
+    for _ in 0..5u64 { assert s.step(on(), false, false, 250.0) == .Foot }
+    for _ in 0..2u64 { let _ = s.step(on(), false, false, 250.0) }
+    assert s.scene == .Car
+}
+
+test "scene: chosen by hand it stays, and switched off it is the bike" {
+    let s = Scout { scene: .Foot }
+    assert s.step(SceneConfig { on: true, force: .Some(.Car) }, false, true, 8.0) == .Car
+    assert s.step(on(), false, true, 8.0) == .Foot
+    assert s.step(SceneConfig { force: .Some(.Car) }, false, true, 8.0) == .Bike
+}
+
+priv fn seen(lean: f64) -> Ryde { let r = Ryde {}; r.lean.observe(.Some(lean)); r }
+
+test "profiles: the same effort drives a bike and a car, without the handbrake" {
+    let c = Config {}
+    let (a, b) = (seen(20.0), seen(20.0))
+    let crossed = false
+    for _ in 0..40u64 {
+        let bike = a.step_in(c, on(), .Bike, 105.0, 38.0, 8.0)
+        let car = b.step_in(c, on(), .Car, 105.0, 38.0, 8.0)
+        if bike.pressed(pad.CROSS) { crossed = true }
+        assert car.r2 == bike.r2 && car.left_x == bike.left_x && !car.pressed(pad.CROSS)
+        assert car.r2 > 0 && car.left_y == 0
+    }
+    assert crossed
+}
+
+/// Two seconds on foot: L3 clicks and the last state.
+priv fn walk(mut r: Ryde, s: SceneConfig, rpm: f64) -> (u64, pad.State) {
+    let (clicks, was, last) = (0u64, false, pad.State {})
+    for _ in 0..40u64 {
+        r.lean.observe(.Some(20.0))
+        for _ in 0..6u64 {
+            last = r.step_in(Config {}, s, .Foot, rpm, 0.0, 8.0)
+            assert last.r2 == 0 && last.l2 == 0 && !last.pressed(pad.CROSS)
+            if last.pressed(pad.L3) && !was { clicks += 1 }
+            was = last.pressed(pad.L3)
+        }
+    }
+    (clicks, last)
+}
+
+test "profiles: on foot pedalling walks, runs and sprints, and never pulls the trigger" {
+    let r = seen(20.0)
+    let (none, slow) = walk(mut r, on(), 30.0)
+    assert none == 0 && slow.left_y < -15000 && slow.left_y > -22000
+    let (once, run) = walk(mut r, on(), 65.0)
+    assert once == 1 && run.left_y == -32767
+    let (again, _) = walk(mut r, on(), 105.0)
+    assert again == 1
+    let (no, still) = walk(mut r, on(), 0.0)
+    assert no == 0 && still.left_y == 0
+    // From standing straight to a sprint.
+    let (twice, _) = walk(mut r, on(), 105.0)
+    assert twice == 2
+}
+
+test "profiles: on foot leaning turns the camera or steps sideways" {
+    let r = seen(20.0)
+    let (_, look) = walk(mut r, on(), 0.0)
+    assert look.right_x > 15000 && look.left_x == 0
+    let (_, step) = walk(mut r, SceneConfig { on: true, lean_looks: false }, 0.0)
+    assert step.left_x > 30000 && step.right_x == 0
+}
