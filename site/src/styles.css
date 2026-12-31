@@ -39,7 +39,6 @@ h2 { font-size: clamp(2.25rem, 5vw, 3.5rem); }
 h3 { font-size: clamp(1.5rem, 2.6vw, 2rem); }
 p { margin: 0; text-wrap: pretty; }
 b { color: var(--cream); font-weight: 600; }
-em { font-style: normal; color: var(--pink-text); }
 code { color: var(--cream); font-size: .95em; }
 a { color: var(--cream); text-decoration: underline; text-decoration-color: var(--pink); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 @media (hover: hover) { a:hover { color: var(--pink-text); } }
@@ -99,7 +98,9 @@ img, svg { display: block; max-width: 100%; }
 .hero p { max-width: 40ch; margin-top: 14px; font-size: 1.1875rem; }
 .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; margin-top: 32px; }
 .cta a { padding-block: 10px; font-weight: 600; }
-.soon { padding: 13px 24px; border-radius: 999px; background: var(--pink); color: var(--ink); font-weight: 700; white-space: nowrap; }
+.cta .button { padding: 13px 24px; border-radius: 999px; background: var(--pink); color: var(--ink); font-weight: 700; text-decoration: none; white-space: nowrap; }
+@media (hover: hover) { .cta .button:hover { background: var(--pink-text); color: var(--ink); } }
+.hero .fine { max-width: 46ch; margin-top: 16px; font-size: .875rem; }
 
 .feature { display: grid; grid-template-columns: 7fr 5fr; align-items: center; gap: clamp(28px, 5vw, 72px); margin-top: clamp(48px, 7vw, 88px); }
 .feature > * { min-width: 0; }
@@ -171,8 +172,6 @@ img, svg { display: block; max-width: 100%; }
 .stop:last-child { padding-bottom: 0; }
 .stop > * { max-width: 64ch; }
 .stop > * + * { margin-top: 16px; }
-.stop .status { margin-top: 6px; color: var(--pink-text); font-size: .9375rem; font-weight: 600; }
-.stop .status.ready { color: var(--cream); }
 .stop ul { list-style: disc; }
 .stop ul, .steps { margin-bottom: 0; padding-inline-start: 1.4em; }
 .stop li li, .steps li { padding-inline-start: 6px; }

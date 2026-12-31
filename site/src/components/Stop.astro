@@ -1,14 +1,8 @@
 ---
-interface Props { id: string; title: string; status: 'ready' | 'planned' | 'mixed' }
-const { id, title, status } = Astro.props;
-const label = {
-  ready: 'You can do this now',
-  planned: 'App step, in development',
-  mixed: 'PS5 side works now, app side in development',
-}[status];
+interface Props { id: string; title: string }
+const { id, title } = Astro.props;
 ---
 <li class="stop" id={id}>
   <h3>{title}</h3>
-  <p class:list={['status', status]}>{label}</p>
   <slot />
 </li>

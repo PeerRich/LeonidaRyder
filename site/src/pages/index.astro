@@ -19,7 +19,7 @@ import plateTall from '../assets/art/plate-tall.webp';
 
 const title = 'LeonidaRyder: ryde a real exercise bike in GTA 6';
 const description =
-  'A native macOS app in development. Pedal a DH FitLife exercise bike to pedal in GTA 6 over PS5 Remote Play, go faster to sprint, and lean to steer.';
+  'A native macOS app for PS5. Pedal a DH FitLife exercise bike to pedal in GTA 6 over PS5 Remote Play, go faster to sprint, and lean to steer.';
 const url = Astro.site!.href;
 const ogImage = new URL('og.jpg', Astro.site).href;
 const heroAlt = 'Illustration of a woman ryding an exercise bike beside a bay at night, with palms and a large pink sun behind her';
@@ -35,6 +35,9 @@ const SONY_TROUBLE = 'https://www.playstation.com/en-us/support/games/ps4-remote
 const PSN_SIGN_IN =
   'https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code&client_id=ba495a24-818c-472b-b12d-ff231c1b5745&redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect&scope=psn:clientapp&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal';
 
+const DOWNLOAD = 'https://github.com/PeerRich/LeonidaRyder/releases/latest';
+const ACCOUNT_LOOKUP = 'https://psn.flipscreen.games/';
+
 const nav = [
   ['How it works', '#how'],
   ['What you need', '#need'],
@@ -43,13 +46,14 @@ const nav = [
   ['FAQ', '#faq'],
 ];
 const stops = [
+  ['install', 'Install the app'],
   ['ps5', 'Prepare the PS5'],
-  ['psn', 'Sign in to PSN'],
+  ['psn', 'Get your account ID'],
   ['pair', 'Pair the Mac'],
   ['network', 'Sort out the network'],
   ['bike', 'Connect the bike'],
   ['webcam', 'Set up the webcam'],
-  ['sprint', 'Tune the sprint'],
+  ['sprint', 'Tune and start'],
 ];
 ---
 <!doctype html>
@@ -114,21 +118,22 @@ const stops = [
           <h1>Ryde a real bike through Leonida.</h1>
           <p>Pedal the exercise bike in your living room and your character pedals in GTA&nbsp;6. Lean, and they turn.</p>
           <div class="cta">
-            <span class="soon">Mac app coming soon</span>
+            <a class="button" href={DOWNLOAD}>Download for macOS</a>
             <a href="#setup">Read the setup guide</a>
           </div>
+          <p class="fine">Apple Silicon, macOS&nbsp;15+. First launch: System Settings &gt; Privacy &amp; Security &gt; Open Anyway.</p>
         </div>
       </section>
 
       <section id="how" class="wrap">
         <h2>Your legs are the controller</h2>
-        <p class="lede">LeonidaRyder is our own PS5 Remote Play client, a native Mac app written in <a href="https://blood-lang.org">Blood</a> and built only for ryding in GTA&nbsp;6. It shows your PS5 on the Mac and turns what you do on the bike into input. It’s in development, so this is the plan, not a finished feature list.</p>
+        <p class="lede">LeonidaRyder is our own PS5 Remote Play client, a native Mac app written in <a href="https://blood-lang.org">Blood</a> and built only for ryding in GTA&nbsp;6. It shows your PS5 on the Mac and turns what you do on the bike into input. Version 0.0.1 is the first release. It hasn’t been tested with a real PS5 or a real bike yet, so expect rough edges.</p>
 
         <div class="feature">
           <PedalArt />
           <div>
             <h3>Pedal to go</h3>
-            <p>A DH FitLife exercise bike sends your pedaling to the Mac over Bluetooth. The app turns that into the in-game bike’s pedaling. Stop, and you coast.</p>
+            <p>A DH FitLife exercise bike sends your pedaling to the Mac over Bluetooth. The app turns that into R2, stronger the faster you pedal. Stop, and it lets go.</p>
           </div>
         </div>
 
@@ -142,7 +147,7 @@ const stops = [
 
         <div class="try">
           <h3>Pedal faster to sprint</h3>
-          <p>Push your cadence past a threshold and the app triggers GTA’s bike sprint. Drag the sliders to see how the three inputs fit together.</p>
+          <p>Push your cadence past a threshold and the app taps Cross to sprint, faster the harder you go. Drag the sliders to see how the three inputs fit together.</p>
           <Demo />
         </div>
 
@@ -160,16 +165,16 @@ const stops = [
         <dl class="needs">
           <div><dt>PS5 with GTA 6</dt><dd>On the latest system software, with Remote Play turned on.</dd></div>
           <div><dt>PlayStation account</dt><dd>The same account you use on the console.</dd></div>
-          <div><dt>Mac with a webcam</dt><dd>Built in or external. The minimum macOS version isn’t decided yet.</dd></div>
-          <div><dt>DH FitLife exercise bike</dt><dd>With Bluetooth. It’s the bike the app is being built for.</dd></div>
+          <div><dt>Mac with a webcam</dt><dd>Apple Silicon and macOS&nbsp;15 or later. The webcam can be built in or external.</dd></div>
+          <div><dt>DH FitLife exercise bike</dt><dd>With Bluetooth. It’s the bike the app is built for.</dd></div>
           <div><dt>A decent connection</dt><dd>Sony asks for at least 5&nbsp;Mbps up and down for Remote Play and recommends 15&nbsp;Mbps. <a href={SONY_MAC}>Sony’s requirements</a></dd></div>
-          <div><dt>A PS5 controller nearby</dt><dd>You’ll need it to set up the console. The bike and webcam cover pedaling, sprinting and steering only.</dd></div>
+          <div><dt>A way to press the other buttons</dt><dd>The bike and webcam cover pedaling, sprinting and steering. Your Mac’s keyboard or a controller connected to the Mac does the rest.</dd></div>
         </dl>
       </section>
 
       <section id="setup" class="wrap">
         <h2>Setup guide</h2>
-        <p class="lede">Seven stops from a cold console to your first ryde. The PS5 steps follow Sony’s current support pages and you can do them today. Steps inside the app are still being built and may change before release.</p>
+        <p class="lede">Eight stops from a fresh download to your first ryde. The PS5 steps follow Sony’s current support pages, and the app steps match version 0.0.1.</p>
 
         <div class="guide">
           <nav class="stops-nav" aria-label="Setup steps">
@@ -177,7 +182,16 @@ const stops = [
           </nav>
 
           <ol class="route">
-            <Stop id="ps5" title="Prepare the PS5" status="ready">
+            <Stop id="install" title="Install the app">
+              <ol class="steps">
+                <li><a href={DOWNLOAD}>Download LeonidaRyder</a> from GitHub. It’s a 1.5&nbsp;MB zip for Apple Silicon.</li>
+                <li>Unzip it, move <b>LeonidaRyder.app</b> to Applications and open it.</li>
+                <li>macOS blocks the first launch because the app isn’t notarized. Go to <b>System Settings &gt; Privacy &amp; Security</b>, find the message about LeonidaRyder and click <b>Open Anyway</b>.</li>
+              </ol>
+              <p>macOS asks for Bluetooth, the camera and the local network when the app first uses each one. Allow all three.</p>
+            </Stop>
+
+            <Stop id="ps5" title="Prepare the PS5">
               <ol class="steps">
                 <li>Update the console to the latest system software.</li>
                 <li>Go to <b>Settings &gt; System &gt; Remote Play</b> and turn on <b>Enable Remote Play</b>. The setting is per user, so do it on the account you play with.</li>
@@ -186,65 +200,64 @@ const stops = [
               <p class="source">Sony: <a href={SONY_MAC}>Remote Play on PC and Mac</a>, <a href={SONY_SETTINGS}>Remote Play settings</a></p>
             </Stop>
 
-            <Stop id="psn" title="Sign in to PSN" status="planned">
-              <p>To pair with a PS5, LeonidaRyder needs your PSN account ID. That’s a number tied to your account, not the online ID your friends see. It’s usually written in base64, a short string of letters and digits that ends in <code>=</code>.</p>
-              <p>The plan is two ways to provide it:</p>
+            <Stop id="psn" title="Get your account ID">
+              <p>To pair with a PS5, LeonidaRyder needs your PSN account ID. That’s a number tied to your account, not the online ID your friends see. The app takes it in base64, 12 characters ending in <code>=</code>, or as the plain decimal number.</p>
               <ul>
-                <li><b>Sign in.</b> You log in on <a href={PSN_SIGN_IN} target="_blank" rel="noopener">Sony’s own page</a> and the app fills in the account ID.</li>
-                <li><b>Enter it by hand.</b> If you already know your account ID, paste it in, either in base64 or as the plain number.</li>
+                <li><b>Look it up.</b> Enter your online ID on <a href={ACCOUNT_LOOKUP} target="_blank" rel="noopener">psn.flipscreen.games</a> and copy the encoded ID. It’s a third-party site, so it sees the name you type. Your PSN privacy settings have to let anyone find you in search while you do it. It never needs your password.</li>
+                <li><b>Sign in.</b> Not in version 0.0.1. The idea is that you log in on <a href={PSN_SIGN_IN} target="_blank" rel="noopener">Sony’s own page</a> and the app fills in the account ID.</li>
               </ul>
-              <p>Use the account that’s signed in on the PS5. When a sign-in flow gives you a redirect link or token, treat it like a password and don’t share it.</p>
+              <p>Use the account that’s signed in on the PS5. If a sign-in page leaves you with a redirect link or a code, treat it like a password and don’t share it.</p>
             </Stop>
 
-            <Stop id="pair" title="Pair the Mac" status="mixed">
+            <Stop id="pair" title="Pair the Mac">
               <ol class="steps">
                 <li>Put the Mac and the PS5 on the same network.</li>
-                <li>On the PS5, go to <b>Settings &gt; System &gt; Remote Play &gt; Pair Device</b>. Some guides and system versions call it <b>Link Device</b>. A number appears on the TV. That’s your PIN.</li>
-                <li>In LeonidaRyder, pick your PS5 and type in the PIN. <em>In development.</em></li>
+                <li>In LeonidaRyder, open <b>PS5</b> and click <b>Search</b>, or type the console’s IP address.</li>
+                <li>Enter your PSN account ID.</li>
+                <li>On the PS5, go to <b>Settings &gt; System &gt; Remote Play &gt; Pair Device</b>. Some system versions, and the app, call it <b>Link Device</b>. The TV shows an 8-digit PIN.</li>
+                <li>Type the PIN into the app, keep it on the TV and click <b>Pair</b>.</li>
               </ol>
-              <p>Keep the PIN on screen until the Mac confirms. If you leave the page, open it again and use the new number.</p>
-              <p class="source">Sony: <a href={`${SONY_SETTINGS}`}>Pair Device</a></p>
+              <p>If your PS5 user has a login passcode, enter that on the same page. Once paired, <b>Wake PS5</b> can start the console from rest mode.</p>
+              <p class="source">Sony: <a href={SONY_SETTINGS}>Pair Device</a></p>
             </Stop>
 
-            <Stop id="network" title="Sort out the network" status="ready">
+            <Stop id="network" title="Sort out the network">
               <ul>
                 <li><b>Wire the PS5 to the router</b> if you can. Wire the Mac too, or keep it on 5&nbsp;GHz Wi-Fi.</li>
                 <li><b>Start on your home network.</b> Pairing needs both devices on the same one, and it’s the shortest path for the video.</li>
                 <li><b>Pause big downloads</b> on the console and on everything else that shares the connection.</li>
-                <li><b>Playing away from home</b> depends on your router. Turning on UPnP often improves the NAT type. Sony says NAT Type 3 may not work with Remote Play, and lists UDP port 8572 for its own app. Whether LeonidaRyder’s first release will work away from home isn’t decided.</li>
+                <li><b>Stay home for now.</b> Version 0.0.1 only works on your local network. Playing from elsewhere would need a remote connection, where router settings like UPnP and NAT type start to matter.</li>
               </ul>
               <p class="source">Sony: <a href={SONY_TROUBLE}>Remote Play connection help</a></p>
             </Stop>
 
-            <Stop id="bike" title="Connect the bike" status="planned">
+            <Stop id="bike" title="Connect the bike">
               <ol class="steps">
-                <li>Power on the DH FitLife bike, or turn the pedals if yours wakes that way.</li>
-                <li>Close any phone or tablet app that’s connected to it. Many Bluetooth bikes accept one connection at a time.</li>
-                <li>Open LeonidaRyder and allow Bluetooth when macOS asks.</li>
-                <li>Pick the bike in the app and pedal a few turns to check that the cadence moves.</li>
+                <li>Close FitShow and any other bike app, on your phone too. Most bikes talk to one app at a time.</li>
+                <li>Pedal a little to wake the bike.</li>
+                <li>In the app, open <b>Bike</b>, click <b>Search</b>, then <b>Connect</b>. It remembers the bike and reconnects next time.</li>
               </ol>
-              <p>If you clicked Don’t Allow, you can change it in <b>System Settings &gt; Privacy &amp; Security &gt; Bluetooth</b>.</p>
+              <p>If the numbers stay at zero, open <b>Bluetooth debug</b>. It lists the devices in range and shows the raw data as it arrives.</p>
             </Stop>
 
-            <Stop id="webcam" title="Set up the webcam" status="planned">
+            <Stop id="webcam" title="Set up the webcam">
               <ol class="steps">
-                <li>Put the Mac straight in front of the handlebar, with your head and shoulders in view and light on your face rather than behind you.</li>
-                <li>Allow the camera when macOS asks.</li>
-                <li>Center yourself. Sit the way you normally ryde, or stand if you’re only testing, and hold still while the app records that as straight ahead.</li>
-                <li>Do the lean test. Tip left, come back, tip right, and check that the steering follows.</li>
-                <li>Adjust the sensitivity. Turn it down if you weave on straights, up if you have to lean uncomfortably far.</li>
+                <li>Put the webcam in front of you with your head and both shoulders in view.</li>
+                <li>Open <b>Lean</b> and click <b>Turn webcam on</b>.</li>
+                <li>Sit the way you ryde, look at the screen and click <b>Calibrate Center</b>. Press G to do the same while playing.</li>
+                <li>Lean to both sides and watch the two bars, one for your lean and one for the steering it produces.</li>
+                <li>Adjust <b>Sensitivity</b>. Turn it down if you weave on straights, up if you have to lean uncomfortably far.</li>
               </ol>
-              <p>Lean from the waist, keep both hands on the bar and stay on the saddle. A small lean should be plenty.</p>
+              <p>Leans under 3° do nothing and 20° is full steering, unless you change those too. Camera pictures stay on the Mac and are never saved.</p>
             </Stop>
 
-            <Stop id="sprint" title="Tune the sprint" status="planned">
-              <p>The sprint threshold is the cadence where normal pedaling becomes a sprint.</p>
+            <Stop id="sprint" title="Tune and start">
               <ol class="steps">
-                <li>Pedal at a pace you could hold for ten minutes and note the cadence.</li>
-                <li>Set the threshold about 15 to 20 rpm above it.</li>
-                <li>Sprint for a few seconds. If it kicks in while you cruise, raise the threshold. If you can’t reach it, lower it.</li>
+                <li>Open <b>Tuning</b>. By default the throttle starts at 15&nbsp;rpm, is full at 70, and the sprint starts at 80. You can <a href="#demo">feel out the idea with sliders</a> first.</li>
+                <li>If you sprint while cruising, raise <b>Sprint starts</b>. If full throttle is too hard to hold, lower <b>Full throttle</b>.</li>
+                <li>Go to <b>Ryde</b> and click <b>Start Ryde</b>. Esc ends the session.</li>
               </ol>
-              <p>The app currently starts at 80&nbsp;rpm. You can feel out the idea in <a href="#demo">the slider sketch</a>.</p>
+              <p>These settings are a starting point. We haven’t checked how GTA&nbsp;6 reacts to them yet.</p>
             </Stop>
           </ol>
         </div>
@@ -252,11 +265,15 @@ const stops = [
 
       <section id="trouble" class="wrap">
         <h2>Troubleshooting</h2>
-        <p class="lede">The PS5 fixes draw on Sony’s support pages. The bike and webcam ones are what we expect to matter once the app is out.</p>
+        <p class="lede">The PS5 fixes draw on Sony’s support pages. The rest comes from how the app works.</p>
         <div class="fixes">
           <div>
+            <h3>macOS won’t open the app</h3>
+            <p>It isn’t notarized. Try to open it once, then go to <b>System Settings &gt; Privacy &amp; Security</b> and click <b>Open Anyway</b>.</p>
+          </div>
+          <div>
             <h3>The Mac can’t find the PS5</h3>
-            <p>Check that both are on the same network, that Remote Play is on for your user, and that the console is on or in rest mode. Then pair by hand with the PIN.</p>
+            <p>Check that both are on the same network, that Remote Play is on for your user, and that the console is on or in rest mode. Then type the console’s IP address into the app instead of searching.</p>
           </div>
           <div>
             <h3>The PS5 won’t wake up</h3>
@@ -272,11 +289,11 @@ const stops = [
           </div>
           <div>
             <h3>The bike doesn’t show up</h3>
-            <p>Wake it by pedaling, close other apps that use it, and check the Bluetooth permission on the Mac.</p>
+            <p>Wake it by pedaling, close other apps that use it, and allow Bluetooth for LeonidaRyder in <b>System Settings &gt; Privacy &amp; Security</b>. <b>Bluetooth debug</b> shows everything in range.</p>
           </div>
           <div>
             <h3>Steering drifts to one side</h3>
-            <p>Center yourself again. If it comes back, look for a bright window behind you or a Mac that isn’t facing you squarely.</p>
+            <p>Click <b>Calibrate Center</b> again. If it comes back, look for a bright window behind you or a Mac that isn’t facing you squarely.</p>
           </div>
         </div>
       </section>
@@ -284,14 +301,16 @@ const stops = [
       <section id="faq" class="wrap">
         <h2>FAQ</h2>
         <div class="faq">
-          <details><summary>When can I download it?</summary><p>There’s no date yet. The app is in development and hasn’t been released. The download will appear on this page.</p></details>
-          <details><summary>Does it work with other bikes?</summary><p>It’s being built for DH FitLife bikes. No others are planned so far.</p></details>
+          <details><summary>Can I download it now?</summary><p>Yes. <a href={DOWNLOAD}>Version 0.0.1 is on GitHub</a>. You need a Mac with Apple Silicon and macOS&nbsp;15 or later.</p></details>
+          <details><summary>How finished is it?</summary><p>It’s a first release. The tests run against a simulated PS5, and nobody has tried it with a real console or the physical bike yet.</p></details>
+          <details><summary>Can I try it without a bike?</summary><p>Yes. Choose <b>Simulation</b> on the Ryde page and set cadence, speed and lean with sliders.</p></details>
+          <details><summary>Does it work with other bikes?</summary><p>It’s built for DH FitLife. It also reads the standard Bluetooth fitness and cadence services and FitShow, so other bikes that use those may work.</p></details>
           <details><summary>Is this a mod?</summary><p>No. It’s our own Remote Play client, written in Blood. The game runs unmodified on your PS5, and the Mac sends input the way a Remote Play client does.</p></details>
           <details><summary>Is it approved by Sony or Rockstar?</summary><p>No. It’s an unofficial project and neither company has endorsed it. Read the PlayStation and game terms and decide for yourself before you use it.</p></details>
-          <details><summary>Does GTA 6 work over Remote Play?</summary><p>The app depends on it, and we haven’t confirmed it here. Sony notes that <a href={SONY_TROUBLE}>some games don’t support Remote Play</a>.</p></details>
-          <details><summary>What happens to the webcam video?</summary><p>How the app handles it isn’t documented yet, so this page makes no promises about it.</p></details>
-          <details><summary>Do I still need a controller?</summary><p>Keep one within reach. The bike and webcam handle pedaling, sprinting and steering. How you’ll do everything else from the saddle isn’t settled.</p></details>
-          <details><summary>Will there be a Windows or PS4 version?</summary><p>Nothing like that has been announced. LeonidaRyder is being built as a native Mac app, and this guide covers PS5.</p></details>
+          <details><summary>Does GTA 6 work over Remote Play?</summary><p>The app depends on it, and we haven’t confirmed it ourselves. Sony notes that <a href={SONY_TROUBLE}>some games don’t support Remote Play</a>.</p></details>
+          <details><summary>What happens to the webcam video?</summary><p>It stays on your Mac. The app reads your lean from it and never saves the pictures.</p></details>
+          <details><summary>Do I still need a controller?</summary><p>Not necessarily. The Mac’s keyboard covers menus and every button the bike doesn’t have. A controller connected to the Mac works too.</p></details>
+          <details><summary>Will there be a Windows or PS4 version?</summary><p>Nothing like that has been announced. LeonidaRyder is a native Mac app for PS5.</p></details>
         </div>
       </section>
     </main>
