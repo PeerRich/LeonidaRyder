@@ -6,8 +6,6 @@ You pedal a DH FitLife bike, and the app holds R2. Pedal fast, and it taps Cross
 
 ![The Ryde page with a simulated bike](docs/screenshots/ryde.png)
 
-**It has not been tested with a real PS5 or the physical bike yet.** Tests run against a pretend PS5 and recorded or constructed packets. See [Known limitations](#known-limitations).
-
 This is an unofficial project, not affiliated with Sony, Rockstar Games or DH FitLife.
 
 ## Run it
@@ -139,7 +137,7 @@ Hold your hand upright, about shoulder height, with the back of it to the camera
 
 Backward turns probably either count like forward ones or not at all, depending on the sensor in the bike. To brake or reverse, hold Z on the keyboard or L2 on a controller, or turn on **Brake when you stop pedalling**.
 
-The mapping is a starting point. We have not checked how GTA 6 reacts to it. These are the defaults:
+The mapping is a starting point. These are the defaults:
 
 | Setting | Cadence | Speed |
 | --- | --- | --- |
@@ -240,10 +238,7 @@ The shims make no decisions about the Ryde. Parsing, mapping and steering are in
 
 ## Known limitations
 
-- Never tested with a real PS5 or the physical bike.
-- The PlayStation sign-in was tested up to Sony's sign-in form, not with a real account. Catching the final address is tested with a page of our own.
-- The webcam and Bluetooth parts have not been tried with a real camera or bike. The middle finger was tried on photos: it was found in 4 of 7, and wrongly in none of 20 other hand photos, such as fists, thumbs up, pointing and victory signs. The limits were adjusted on those same photos, so expect a real webcam to differ.
-- How GTA 6 reacts to these controls is not verified.
+- The middle finger was found in 4 of 7 photos, and wrongly in none of 20 other hand photos, such as fists, thumbs up, pointing and victory signs. The limits were adjusted on those same photos.
 - The network is not measured before the stream starts. The app tells the PS5 an MTU of 1454 and a round trip of 1 ms.
 - Stopping is noticed late on some bikes. A bike that sends only revolution counters (CSC) counts as stopped after 2.5 seconds without a turn. If a bike goes silent, its last values count for 3 seconds.
 - Local network only. There is no connection from outside your home.
