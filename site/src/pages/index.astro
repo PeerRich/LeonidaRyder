@@ -39,7 +39,7 @@ const SONY_TROUBLE = 'https://www.playstation.com/en-us/support/games/ps4-remote
 const PSN_SIGN_IN =
   'https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code&client_id=ba495a24-818c-472b-b12d-ff231c1b5745&redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect&scope=psn:clientapp&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal';
 
-const VERSION = '0.0.2';
+const VERSION = '0.0.3';
 const DOWNLOAD = 'https://github.com/PeerRich/LeonidaRyder/releases/latest';
 const ACCOUNT_LOOKUP = 'https://psn.flipscreen.games/';
 
@@ -137,7 +137,7 @@ const stops = [
 
       <section id="how" class="wrap">
         <h2>Your legs are the controller</h2>
-        <p class="lede">LeonidaRyder is our own PS5 Remote Play client, a native Mac app written in <a href="https://blood-lang.org">Blood</a> and built only for ryding in GTA&nbsp;6. It shows your PS5 on the Mac and turns what you do on the bike into input. Version {VERSION} is an early release. It hasn’t been tested with a real PS5 or the physical bike yet, so expect rough edges.</p>
+        <p class="lede">LeonidaRyder is our own PS5 Remote Play client, a native Mac app written in <a href="https://blood-lang.org">Blood</a> and built only for ryding in GTA&nbsp;6. It shows your PS5 on the Mac and turns what you do on the bike into input. Version {VERSION} is an early release.</p>
 
         <div class="feature">
           <PedalArt />
@@ -288,7 +288,7 @@ const stops = [
                 <li>If you sprint while cruising, raise <b>Sprint starts</b>. If full throttle is too hard to hold, lower <b>Full throttle</b>.</li>
                 <li>Go to <b>Ryde</b> and click <b>Start Ryde</b>. Esc ends the session.</li>
               </ol>
-              <p>These settings are a starting point. We haven’t checked how GTA&nbsp;6 reacts to them yet.</p>
+              <p>These settings are a starting point.</p>
             </Stop>
           </ol>
         </div>
@@ -349,14 +349,13 @@ const stops = [
         <h2>FAQ</h2>
         <div class="faq">
           <details><summary>Can I download it now?</summary><p>Yes. <a href={DOWNLOAD}>Version {VERSION} is on GitHub</a>. You need a Mac with Apple Silicon and macOS&nbsp;15 or later.</p></details>
-          <details><summary>How finished is it?</summary><p>Version {VERSION} is an early release. The whole app is built, but its tests run against a pretend PS5. A real console, a complete PlayStation sign-in, the physical bike and a real webcam haven’t been tested yet.</p></details>
           <details><summary>Does the app see my PlayStation password?</summary><p>No. You type it on Sony’s page, and the app doesn’t read what you enter there. It uses the sign-in once to ask Sony for your account ID. The ID and your PS5 pairing keys are saved on your Mac, unencrypted, in a folder only your macOS user can read.</p></details>
           <details><summary>Do I have to pair every time?</summary><p>No. The app remembers your PS5 and connects by itself when it opens.</p></details>
           <details><summary>Can I try it without a bike?</summary><p>Yes. Choose <b>Simulation</b> on the Ryde page and set cadence, speed and lean with sliders.</p></details>
           <details><summary>Does it work with other bikes?</summary><p>It’s built for DH FitLife. It also reads the standard Bluetooth fitness and cadence services and FitShow, so other bikes that use those may work.</p></details>
           <details><summary>Is this a mod?</summary><p>No. It’s our own Remote Play client, written in Blood. The game runs unmodified on your PS5, and the Mac sends input the way a Remote Play client does.</p></details>
           <details><summary>Is it approved by Sony or Rockstar?</summary><p>No. It’s an unofficial project and neither company has endorsed it. Read the PlayStation and game terms and decide for yourself before you use it.</p></details>
-          <details><summary>Does GTA 6 work over Remote Play?</summary><p>The app depends on it, and we haven’t confirmed it ourselves. Sony notes that <a href={SONY_TROUBLE}>some games don’t support Remote Play</a>.</p></details>
+          <details><summary>Does GTA 6 work over Remote Play?</summary><p>The app depends on it. Sony notes that <a href={SONY_TROUBLE}>some games don’t support Remote Play</a>.</p></details>
           <details><summary>What happens to the webcam video?</summary><p>It stays on your Mac. The app reads your lean from it and never saves the pictures.</p></details>
           <details><summary>Do I still need a controller?</summary><p>Not necessarily. The Mac’s keyboard covers menus and every button the bike doesn’t have. A controller connected to the Mac works too.</p></details>
           <details><summary>Will there be a Windows or PS4 version?</summary><p>Nothing like that has been announced. LeonidaRyder is a native Mac app for PS5.</p></details>
