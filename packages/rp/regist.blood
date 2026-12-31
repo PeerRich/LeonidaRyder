@@ -1,0 +1,112 @@
+/// Pairing: turns the PIN from the PS5's screen into keys for later sessions.
+namespace rp
+
+pub const SESSION_PORT: u16 = 9295
+priv const CLIENT_TYPE: str = "dabfa2ec873de5839bee8d3f4c0239c4282c07c25c6077a2931afcf0adc0d34f"
+priv const INNER_AT: u64 = 0x1E0
+
+/// Everything needed to connect to a paired PS5. The two keys are secret.
+@derive(std.Json)
+pub struct Paired {
+    pub name: str
+    pub mac: str
+    pub regist_key: str
+    pub rp_key: str
+}
+
+/// The request body, and the cipher that reads the answer.
+priv fn pairing_payload(ambassador: [u8; 16], account_id: [u8; 8], pin: u32) -> (Vec<u8>, RpCrypt) {
+    let buf = Vec.filled<u8>(INNER_AT, 0x41)
+    let key_0 = (buf[0x18D] & 0x1F).to_u64()
+    let key_1 = (buf[0] >> 3).to_u64()
+    let crypt = RpCrypt.pairing(ambassador, key_0, pin)
+    let hidden = aeropause(ambassador, key_1)
+    for i in 0..8u64 {
+        buf[0xC7 + i] = hidden[8 + i]
+        buf[0x191 + i] = hidden[i]
+    }
+    let account = std.enc.base64_str(account_id, .Standard)
+    let inner = std.bytes.of_str("Client-Type: $CLIENT_TYPE\r\nNp-AccountId: $account\r\n")
+    crypt.encrypt(0, mut inner)
+    buf.push_bytes(inner)
+    (buf, crypt)
+}
+
+/// Reads the decrypted answer, a list of headers without a status line.
+priv fn parse_pairing(text: str) -> Option<Paired> {
+    let h = Head { code: 200, lines: "\n$text".lines() }
+    let p = Paired {
+        name: h.get("PS5-Nickname") ?? "PS5"
+        mac: h.get("PS5-Mac")?
+        regist_key: h.get("PS5-RegistKey")?
+        rp_key: h.get("RP-Key")?
+    }
+    if hex_bytes(p.regist_key, 16) is .None || p.rp_key.len() != 32 || hex_bytes(p.rp_key, 16) is .None { return .None }
+    .Some(p)
+}
+
+/// The Account ID as other tools print it: base64 of eight bytes, or the plain number.
+pub fn parse_account_id(text: str) -> Option<[u8; 8]> {
+    let t = text.trim()
+    let id: [u8; 8] = [0; 8]
+    let decoded = std.enc.base64_decode_vec(std.bytes.of_str(t), .Standard) ?? []
+    if t.len() == 12 && decoded.len() == 8 {
+        for i in 0..8u64 { id[i] = decoded[i] }
+        return .Some(id)
+    }
+    let n = std.num.parse_u64(t) catch { _ => return .None }
+    if n == 0 { return .None }
+    for i in 0..8u64 { id[i] = ((n >> (8 * i)) & 0xFF).to_u8() }
+    .Some(id)
+}
+
+pub fn parse_pin(text: str) -> Option<u32> {
+    let digits = text.replace(" ", "")
+    if digits.len() != 8 { return .None }
+    (try std.num.parse_u64(digits)).ok().map { move n => n.to_u32() }
+}
+
+/// Asks the console to get ready to pair; without this it does not open the TCP port.
+priv fn knock(addr: std.sys.SocketAddr) -> bool needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let fd = std.sys.dial_udp(addr)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    std.sys.Net.send(fd, b"SRC3\0")?
+    let deadline = now_ms() + 3000
+    while now_ms() < deadline {
+        let got = std.bytes.Bytes.new()
+        let _ = receive_some(fd, mut got)
+        if got.len() >= 4 && got.view_range(0, 4) == b"RES3" { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+/// Pairs with the PS5 at `host` while it shows a PIN under Settings, System, Remote Play, Link Device.
+pub fn pair(host: str, account_id: [u8; 8], pin: u32) -> Paired
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { Problem }
+{
+    pair_at(host, SESSION_PORT, account_id, pin)?
+}
+
+priv fn pair_at(host: str, port: u16, account_id: [u8; 8], pin: u32) -> Paired
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { Problem }
+{
+    let addr = std.sys.SocketAddr.parse_ip(host, port) catch { _ => fail Problem { text: "\"$host\" is not an IP address." } }
+    if !(knock(addr) ?? false) {
+        fail Problem { text: "The PS5 at $host is not waiting to pair. Open Link Device on it and keep the PIN on screen." }
+    }
+    std.sys.Clock.sleep(std.time.millis(100))
+    let seed = std.sys.Random.bytes(16) catch { _ => fail Problem { text: "No random numbers available." } }
+    let (payload, crypt) = pairing_payload(block_of(seed), account_id, pin)
+    let head = "POST /sie/ps5/rp/sess/rgst HTTP/1.1\r\n HTTP/1.1\r\nHOST: 10.0.2.15\r\nUser-Agent: remoteplay Windows\r\nConnection: close\r\nContent-Length: ${payload.len()}\r\nRP-Version: 1.0\r\n\r\n"
+    let whole = std.bytes.of_str(head)
+    whole.push_bytes(payload)
+    let fd = dial(host, port)?
+    defer std.sys.Net.close_quiet(move fd)
+    let (answer, body) = request(fd, whole, 6000)?
+    if answer.code != 200 { fail Problem { text: refusal(answer) } }
+    crypt.decrypt(0, mut body)
+    let text = std.text.from_utf8_slice(body) ?? ""
+    if parse_pairing(text) is .Some(p) { p } else { fail Problem { text: "The PS5's pairing answer could not be read. Try a new PIN." } }
+}

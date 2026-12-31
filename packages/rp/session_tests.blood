@@ -1,0 +1,249 @@
+/// Pairing and a whole session over real sockets, against a pretend PS5 on this machine.
+namespace rp
+
+test "session and pairing keys match chiaki-ng for a PS5" {
+    let nonce: [u8; 16] = [0; 16]
+    let morning: [u8; 16] = [0; 16]
+    let ambassador: [u8; 16] = [0; 16]
+    for i in 0..16u64 {
+        nonce[i] = (i * 7 + 3).to_u8()
+        morning[i] = (200 - i * 5).to_u8()
+        ambassador[i] = (i * 13 + 1).to_u8()
+    }
+    let c = RpCrypt.session(nonce, morning)
+    assert c.bright == b"\xAA\x94\x12\x9E\x84\x51\x3C\x93\x74\x93\x6C\xDF\x30\x11\x84\x74"
+    assert c.ambassador == b"\xA9\x72\x61\xC8\xA9\xCD\x4C\x5B\x25\x97\x4E\xBD\x29\xE0\xF5\x69"
+    let d: [u8; 20] = [0; 20]
+    c.encrypt(3, mut d)
+    assert d == b"\x9D\x2D\x14\x7A\xE2\x76\xEB\x87\xF2\x76\xB7\xDA\x3A\xD0\x7D\xFB\x8B\x40\x2C\xF4"
+    assert aeropause(ambassador, 5) == b"\xE4\xE1\xA5\xD3\x2E\x24\xDB\x0A\x3C\x21\x6D\xB3\x17\xD9\x2B\x9E"
+    let r: [u8; 20] = [0; 20]
+    RpCrypt.pairing(ambassador, 9, 12345678).encrypt(0, mut r)
+    assert r == b"\xA1\x76\x39\x71\x28\x8C\xBD\xC1\x23\x21\x35\xCB\x98\x53\xAB\x61\x08\xB5\xE6\x2A"
+}
+
+test "account ID, PIN and answers are read strictly" {
+    // 0x0123456789ABCDEF, least significant byte first
+    let id: [u8; 8] = [0xEF, 0xCD, 0xAB, 0x89, 0x67, 0x45, 0x23, 1]
+    assert parse_account_id("81985529216486895") == .Some(id)
+    assert parse_account_id(" 782riWdFIwE= ") == .Some(id)
+    assert parse_account_id("my name") is .None && parse_account_id("") is .None && parse_account_id("0") is .None
+    assert parse_pin("1234 5678") == .Some(12345678) && parse_pin("00000001") == .Some(1)
+    assert parse_pin("1234567") is .None && parse_pin("1234567x") is .None
+    assert parse_pairing("PS5-Mac: 001122334455\r\n") is .None
+    assert Head.parse("HTTP/1.1 200 OK\r\nA:  b \r\n") is .Some(h) && h.code == 200 && h.get("a") == .Some("b")
+    assert Head.parse("") is .None && Head.parse("nonsense") is .None && Head.parse("HTTP/1.1") is .None
+}
+
+test "discovery answers and the wake-up credential" {
+    let on = parse_discovery("10.0.0.5", "HTTP/1.1 200 Ok\nhost-id:1234\nhost-type:PS5\nhost-name:Living Room\nrunning-app-name:GTA\n")
+    assert on == .Some(Found { ip: "10.0.0.5", name: "Living Room", resting: false, game: "GTA" })
+    let rest = parse_discovery("10.0.0.5", "HTTP/1.1 620 Server Standby\nhost-type:PS5\nhost-name:X\n")
+    assert rest is .Some(r) && r.resting
+    assert parse_discovery("10.0.0.5", "HTTP/1.1 200 Ok\nhost-type:PS4\n") is .None
+    // The key's bytes are the text "1a2b3c4d".
+    let packet = wake_packet("31613262336334640000000000000000") ?? []
+    assert std.text.from_utf8_slice(packet)?.contains("user-credential:439041101\n")
+    assert wake_packet("zz") is .None && wake_packet("ff") is .None
+}
+
+test "control: replies to heartbeats, survives split and oversized input" {
+    let crypt = RpCrypt.session([1; 16], [2; 16])
+    let c = Control.new(crypt)
+    let console = Control.new(crypt)
+    console.send(CTRL_HEARTBEAT, [])
+    console.send(CTRL_SESSION_ID, std.bytes.of_str("J1735600000abcdefABCDEF012345"))
+    for b in console.outbox { assert c.receive([b]) }
+    assert c.session_id == .Some("1735600000abcdefABCDEF012345")
+    assert c.outbox.view_of()[0..8] == [0, 0, 0, 0, 1, 0xFE, 0, 0]
+    assert !c.receive([0xFF, 0, 0, 0, 0, 0, 0, 0])
+}
+
+// --- A pretend PS5 on real sockets ---
+
+const PIN: u32 = 12345678
+
+struct FakePs5 { crypt: RpCrypt, nonce: [u8; 16] }
+
+fn fake_paired() -> Paired {
+    Paired { name: "Test PS5", mac: "001122334455", regist_key: "31613262336334640000000000000000", rp_key: "000102030405060708090a0b0c0d0e0f" }
+}
+
+fn read_request(fd: std.os.Fd) -> Vec<u8> needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        if std.sys.Net.recv_upto(fd, mut got, 4096)? == 0 { return got.into_vec() }
+        if head_end(got) is .Some(end) {
+            let text = std.text.from_utf8_slice(got.view_range(0, end)) ?? ""
+            let lines = Head { code: 0, lines: text.lines() }
+            let length = std.num.parse_u64(lines.get("Content-Length") ?? "0") ?? 0
+            if got.len() >= end + length { return got.into_vec() }
+        }
+    }
+}
+
+fn text_of(d: [u8]) -> str { std.text.from_utf8_slice(d) ?? "" }
+
+/// Answers one pairing: the UDP knock, then the request, which it decrypts to check the PIN.
+fn serve_pairing(udp: std.os.Fd, tcp: std.os.Fd) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let d = std.bytes.Bytes.new()
+    let from = std.sys.Net.recv_from(udp, mut d, 100)?
+    if d.view_of() != b"SRC3\0" { return false }
+    let _ = std.sys.Net.send_to(udp, from.addr, b"RES3\0")?
+    let fd = std.sys.Net.accept(tcp)?
+    defer std.sys.Net.close_quiet(move fd)
+    let req = read_request(fd)?
+    let body = req.view_of()[(head_end(req) ?? 0)..req.len()]
+    // Undo aeropause as the console does.
+    let ambassador: [u8; 16] = [0; 16]
+    for i in 0..16u64 {
+        let hidden = if i < 8 { body[0x191 + i] } else { body[0xC7 + i - 8] }
+        let x = (hidden.to_u32() + 0x2D + 256 - i.to_u32()) & 0xFF
+        ambassador[i] = x.to_u8() ^ REGIST_KEYS_1[i * 0x20 + (body[0] >> 3).to_u64()]
+    }
+    let crypt = RpCrypt.pairing(ambassador, (body[0x18D] & 0x1F).to_u64(), PIN)
+    let inner = body[INNER_AT..body.len()].to_vec()
+    crypt.decrypt(0, mut inner)
+    let good = text_of(inner).contains("Np-AccountId: 782riWdFIwE=\r\n")
+    if !good {
+        std.sys.Net.send(fd, std.bytes.of_str("HTTP/1.1 403 Forbidden\r\nRP-Application-Reason: 80108b09\r\nContent-Length: 0\r\n\r\n"))?
+        return false
+    }
+    let p = fake_paired()
+    let answer = std.bytes.of_str("AP-Ssid: x\r\nPS5-Mac: ${p.mac}\r\nPS5-Nickname: ${p.name}\r\nPS5-RegistKey: ${p.regist_key}\r\nRP-KeyType: 2\r\nRP-Key: ${p.rp_key}\r\n")
+    crypt.encrypt(0, mut answer)
+    let out = std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: ${answer.len()}\r\n\r\n")
+    out.push_bytes(answer)
+    std.sys.Net.send(fd, out)?
+    true
+}
+
+fn local_listener() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+}
+
+test "pairing over sockets: right PIN, then a wrong one" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
+        let tcp = local_listener()?
+        defer std.sys.Net.close_quiet(move tcp)
+        let port = std.sys.Net.local_port(tcp)?
+        let udp = std.sys.bind_udp(std.sys.SocketAddr.localhost(port))?
+        defer std.sys.Net.close_quiet(move udp)
+        let id = parse_account_id("81985529216486895") ?? [0; 8]
+        scope {
+            let server = fork { serve_pairing(udp, tcp)? }
+            let result = try pair_at("127.0.0.1", port, id, PIN)
+            assert server.join() is .Ok(ok) && ok
+            let p = result?
+            assert p.name == "Test PS5" && p.rp_key == fake_paired().rp_key && p.regist_key == fake_paired().regist_key
+        }
+        scope {
+            let server = fork { serve_pairing(udp, tcp)? }
+            let refused = try pair_at("127.0.0.1", port, id, PIN + 1)
+            let _ = server.join()
+            assert refused is .Err(e) && e.text.contains("refused the PIN")
+        }
+    }
+}
+
+/// Records what the session delivers and asks it to stop after three pictures and some sound.
+struct Heard { status: Vec<str>, video: Vec<Vec<u8>>, audio: u64 }
+
+fn release_notes(move n: std.sync.Shared<std.sync.Mutex<Heard>>) { std.sync.Shared.release_mutex(move n) }
+
+layer Rider.Test(move notes: std.sync.Shared<std.sync.Mutex<Heard>>): Rider {
+    defer release_notes(move notes)
+    fn pad() -> pad.State { pad.State { buttons: pad.CROSS, r2: 180, left_x: 5000 } }
+    fn stopping() -> bool { notes.with_mutex { mut h => h.video.len() >= 3 && h.audio >= 2 } }
+    fn status(text: str) { notes.with_mutex { mut h => h.status.push(text.clone()) } }
+    fn video(_header: bool, data: [u8]) { notes.with_mutex { mut h => h.video.push(data.to_vec()) } }
+    fn audio(_format: AudioFormat, _frame: [u8]) { notes.with_mutex { mut h => h.audio += 1 } }
+}
+
+/// The PS5's side of a session, up to and including the client's goodbye.
+fn serve_session(tcp: std.os.Fd, udp: std.os.Fd) -> Console needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let nonce: [u8; 16] = [9; 16]
+    let hello = std.sys.Net.accept(tcp)?
+    defer std.sys.Net.close_quiet(move hello)
+    let first = text_of(read_request(hello)?)
+    assert first.starts_with("GET /sie/ps5/rp/sess/init HTTP/1.1") && first.contains("RP-Registkey: ${fake_paired().regist_key}")
+    std.sys.Net.send(hello, std.bytes.of_str("HTTP/1.1 200 OK\r\nRP-Nonce: ${std.enc.base64_str(nonce, .Standard)}\r\nRP-Version: 1.0\r\n\r\n"))?
+
+    let crypt = RpCrypt.session(nonce, block_of(hex_bytes(fake_paired().rp_key, 16) ?? []))
+    let ctrl = std.sys.Net.accept(tcp)?
+    defer std.sys.Net.close_quiet(move ctrl)
+    let opening = text_of(read_request(ctrl)?)
+    let h = Head { code: 0, lines: opening.lines() }
+    let auth = std.enc.base64_decode_vec(std.bytes.of_str(h.get("RP-Auth") ?? ""), .Standard) ?? []
+    crypt.decrypt(0, mut auth)
+    assert auth == (hex_bytes(fake_paired().regist_key, 16) ?? [])
+    let kind = std.enc.base64_decode_vec(std.bytes.of_str(h.get("RP-StreamingType") ?? ""), .Standard) ?? []
+    crypt.decrypt(4, mut kind)
+    assert kind.view_of() == [2, 0, 0, 0]
+    let side = Control.new(crypt)
+    let server_type: Vec<u8> = [2u8; 16].to_vec()
+    crypt.encrypt(0, mut server_type)
+    side.sent = 1
+    let sealed = std.enc.base64_str(server_type, .Standard)
+    side.send(CTRL_SESSION_ID, std.bytes.of_str("J1735600000abcdefABCDEF012345"))
+    let out = std.bytes.of_str("HTTP/1.1 200 OK\r\nRP-Server-Type: $sealed\r\n\r\n")
+    out.push_bytes(side.outbox)
+    std.sys.Net.send(ctrl, out)?
+
+    // The stream. The console learns the handshake key from the launch request.
+    std.sys.Net.set_nonblocking(udp, true)?
+    let config = test_config()
+    config.crypt = crypt
+    let c = Console.new(config)
+    let peer: Option<std.sys.SocketAddr> = .None
+    let described = false
+    let frames: u16 = 0
+    let deadline = now_ms() + 10000
+    while now_ms() < deadline {
+        let d = std.bytes.Bytes.new()
+        if (try std.sys.Net.recv_from(udp, mut d, 2048)) is .Ok(from) {
+            peer = .Some(from.addr)
+            c.receive(d)
+        } else { std.sys.Clock.sleep(std.time.millis(1)) }
+        if c.local is .Some(_) && !described { described = true; c.send_info(T_BITSTREAM_PARSE_H265_HEADER) }
+        // Input only flows once the stream is live.
+        if c.inputs.len() > frames.to_u64() && frames < 200 {
+            frames += 1
+            c.frame(frames, fake_frame(if frames == 1 { T_BITSTREAM_PARSE_H265_SLICE_I } else { T_BITSTREAM_PARSE_H265_SLICE_P }, 20000), 1200, 3, [1])
+            c.media(false, frames, 0, 1, (40u16 << 8) | 1, [frames.to_u8(); 40])
+        }
+        let packets = std.mem.take(mut c.out)
+        if peer is .Some(to) { for p in packets { let _ = std.sys.Net.send_to(udp, to, p)? } }
+        for m in c.got { if message_kind(m) == .Some(MSG_DISCONNECT) { return c } }
+    }
+    c
+}
+
+test "a whole session over sockets" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.tasks.PoolTasks } {
+        let tcp = local_listener()?
+        defer std.sys.Net.close_quiet(move tcp)
+        let udp = std.sys.bind_udp(std.sys.SocketAddr.localhost(0))?
+        defer std.sys.Net.close_quiet(move udp)
+        let connect = Connect {
+            host: "127.0.0.1", paired: fake_paired(), video: VideoProfile {}
+            session_port: std.sys.Net.local_port(tcp)?, stream_port: std.sys.Net.local_port(udp)?
+        }
+        let notes = std.sync.Shared.new_mutex(Heard { status: [], video: [], audio: 0 })
+        defer std.sync.Shared.release_mutex(move notes)
+        scope {
+            let server = fork { serve_session(tcp, udp)? }
+            let outcome = provide { Rider.Test(notes.share()) } { try play(connect) }
+            let side = server.join()
+            assert outcome is .Ok(_)
+            if side is .Ok(c) {
+                assert c.bad_macs == 0 && c.inputs.len() > 0
+                assert message_kind(c.got[c.got.len() - 1]) == .Some(MSG_DISCONNECT)
+            } else { assert false }
+        }
+        notes.with_mutex { mut h =>
+            assert h.status.view_of() == ["Asking the PS5 for a session", "Starting the stream", "Connected"]
+            assert h.video[0].view_of() == T_BITSTREAM_PARSE_H265_HEADER && h.video[1].len() == 20032 && h.audio >= 2
+        }
+    }
+}

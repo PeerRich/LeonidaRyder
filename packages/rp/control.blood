@@ -1,0 +1,129 @@
+/// The control connection: proves who we are, gets the session ID, and stays open during the ryde.
+/// A state machine without I/O, like the stream.
+namespace rp
+
+priv const CTRL_SESSION_ID: u16 = 0x33
+priv const CTRL_HEARTBEAT: u16 = 0xFE
+priv const CTRL_HEARTBEAT_REPLY: u16 = 0x1FE
+priv const CTRL_PIN_REQUEST: u16 = 0x4
+priv const CTRL_PIN_REPLY: u16 = 0x8004
+priv const CTRL_LOGIN: u16 = 0x5
+
+pub struct Control {
+    pub outbox: Vec<u8>
+    pub session_id: Option<str>
+    /// The PS5 account asks for its login passcode.
+    pub wants_passcode: bool
+    pub passcode_wrong: bool
+    priv crypt: RpCrypt
+    priv sent: u64
+    priv received: u64
+    priv buf: Vec<u8>
+}
+
+pub fn Control.new(crypt: RpCrypt) -> Control {
+    Control { outbox: [], session_id: .None, wants_passcode: false, passcode_wrong: false, crypt, sent: 0, received: 0, buf: [] }
+}
+
+priv fn Control.seal(mut c: Control, data: [u8]) -> Vec<u8> {
+    let v = data.to_vec()
+    c.crypt.encrypt(c.sent, mut v)
+    c.sent += 1
+    v
+}
+
+priv fn Control.sealed_text(mut c: Control, data: [u8]) -> str { std.enc.base64_str(c.seal(data), .Standard) }
+
+/// The opening request. `device_id` is random; `regist_key` comes from pairing.
+pub fn Control.request(mut c: Control, host: str, regist_key: [u8; 16], device_id: [u8; 16], codec: Codec, port: u16) -> str {
+    let did: Vec<u8> = [0, 0x18, 0, 0, 0, 7, 0, 0x40, 0, 0x80]
+    did.push_bytes(device_id)
+    did.push_bytes([0, 0, 0, 0, 0, 0])
+    // Each of these uses the next counter, so the order matters.
+    let auth = c.sealed_text(regist_key)
+    let did_text = c.sealed_text(did)
+    let os = c.sealed_text(b"Win10.0.0\0")
+    let bitrate = c.sealed_text([0, 0, 0, 0])
+    let kind = c.sealed_text([match codec { .H264 => 1, .H265 => 2 }, 0, 0, 0])
+    std.text.join([
+        "GET /sie/ps5/rp/sess/ctrl HTTP/1.1\r\nHost: $host:$port\r\nUser-Agent: remoteplay Windows\r\nConnection: keep-alive\r\nContent-Length: 0\r\n"
+        "RP-Auth: $auth\r\nRP-Version: 1.0\r\nRP-Did: $did_text\r\nRP-ControllerType: 3\r\nRP-ClientType: 11\r\nRP-OSType: $os\r\nRP-ConPath: 1\r\nRP-PadProcNo: 3\r\n"
+        "RP-StartBitrate: $bitrate\r\nRP-StreamingType: $kind\r\n\r\n"
+    ], "")
+}
+
+/// Takes note of the answer's one encrypted header, which uses up a counter.
+pub fn Control.accepted(mut c: Control, h: Head) {
+    if h.get("RP-Server-Type") is .Some(_) { c.received += 1 }
+}
+
+pub fn Control.send(mut c: Control, kind: u16, data: [u8]) {
+    c.outbox.push_u32_be(data.len().to_u32())
+    c.outbox.push_u16_be(kind)
+    c.outbox.push_u16_be(0)
+    if data.len() > 0 {
+        let sealed = c.seal(data)
+        c.outbox.push_bytes(sealed)
+    }
+}
+
+pub fn Control.enter_passcode(mut c: Control, code: str) {
+    c.wants_passcode = false
+    c.send(CTRL_PIN_REPLY, std.bytes.of_str(code))
+}
+
+/// What the official client sends once it has a session: DualSense support, microphone off, one display.
+priv fn Control.enable_features(mut c: Control) {
+    c.send(0x13, [0, 0x40, 0])
+    c.send(0x11, [0xA0, 0xAB, 0x51, 0xBD, 0xD1, 0x7E, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0])
+    c.send(0x36, [0, 1, 1, 0x59])
+    c.send(0x36, [0, 1, 1, 0x59])
+    c.send(0x910, [0, 0, 0, 0])
+}
+
+/// Some consoles never send an ID; any unique text will do then.
+pub fn Control.use_session_id(mut c: Control, id: str) {
+    if c.session_id is .Some(_) { return }
+    c.session_id = .Some(id.clone())
+    c.enable_features()
+}
+
+priv fn valid_session_id(d: [u8]) -> Option<str> {
+    if d.len() < 25 || d.len() > 80 { return .None }
+    for b in d[1..d.len()] {
+        if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) { return .None }
+    }
+    (try std.text.from_utf8_slice(d[1..d.len()])).ok()
+}
+
+/// Handles received bytes. False when they make no sense and the connection should be closed.
+pub fn Control.receive(mut c: Control, data: [u8]) -> bool {
+    c.buf.push_bytes(data)
+    let at: u64 = 0
+    while c.buf.len() - at >= 8 {
+        let size = word_at(c.buf, at).to_u64()
+        if size > 4096 { return false }
+        if c.buf.len() - at < 8 + size { break }
+        let kind = (word_at(c.buf, at + 4) >> 16).to_u16()
+        let body = c.buf.view_of()[at + 8..at + 8 + size].to_vec()
+        at += 8 + size
+        if size > 0 {
+            c.crypt.decrypt(c.received, mut body)
+            c.received += 1
+        }
+        c.handle(kind, body)
+    }
+    let rest = c.buf.view_of()[at..c.buf.len()].to_vec()
+    c.buf = rest
+    true
+}
+
+priv fn Control.handle(mut c: Control, kind: u16, body: [u8]) {
+    match kind {
+        CTRL_SESSION_ID => { if valid_session_id(body) is .Some(id) { c.use_session_id(id) } }
+        CTRL_HEARTBEAT => { c.send(CTRL_HEARTBEAT_REPLY, []) }
+        CTRL_PIN_REQUEST => { c.wants_passcode = true }
+        CTRL_LOGIN => { if body.len() > 0 && body[0] != 0 { c.passcode_wrong = true } }
+        _ => {}
+    }
+}

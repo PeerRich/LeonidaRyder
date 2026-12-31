@@ -1,0 +1,138 @@
+/// Runs a whole Remote Play session: session request, control connection, then the stream.
+namespace rp
+
+/// What a session needs from the app. `video` and `audio` are called on the session's own thread.
+pub shareable service Rider {
+    /// The controller state to send now.
+    fn pad() -> pad.State;
+    fn stopping() -> bool;
+    /// Progress, for people to read.
+    fn status(text: str);
+    fn video(header: bool, data: [u8]);
+    fn audio(format: AudioFormat, frame: [u8]);
+}
+
+pub struct Connect {
+    pub host: str
+    pub paired: Paired
+    pub video: VideoProfile
+    /// The account's login passcode, empty if it has none.
+    pub passcode: str = ""
+    pub session_port: u16 = SESSION_PORT
+    pub stream_port: u16 = STREAM_PORT
+}
+
+priv const SESSION_ID_WAIT_MS: u64 = 10000
+
+/// Asks for a session; the PS5 answers with the random value that seeds its keys.
+priv fn session_nonce(c: Connect) -> [u8; 16] needs { std.sys.Net, std.sys.Clock } fails { Problem } {
+    let fd = dial(c.host, c.session_port)?
+    defer std.sys.Net.close_quiet(move fd)
+    let text = "GET /sie/ps5/rp/sess/init HTTP/1.1\r\nHost: ${c.host}:${c.session_port}\r\nUser-Agent: remoteplay Windows\r\nConnection: close\r\nContent-Length: 0\r\nRP-Registkey: ${c.paired.regist_key}\r\nRp-Version: 1.0\r\n\r\n"
+    let (h, _body) = request(fd, std.bytes.of_str(text), 5000)?
+    if h.code != 200 { fail Problem { text: refusal(h) } }
+    let nonce = std.enc.base64_decode_vec(std.bytes.of_str(h.get("RP-Nonce") ?? ""), .Standard) ?? []
+    if sixteen(nonce) is .Some(n) { n } else { fail Problem { text: "The PS5's session answer could not be read." } }
+}
+
+/// Moves bytes between the control socket and its state machine.
+priv fn pump_control(fd: std.os.Fd, mut c: Control, passcode: str) needs { std.sys.Net } fails { Problem } {
+    let got = std.bytes.Bytes.new()
+    if !receive_some(fd, mut got) { fail Problem { text: "The PS5 ended the session." } }
+    if got.len() > 0 && !c.receive(got) { fail Problem { text: "The control connection got out of step." } }
+    if c.passcode_wrong { fail Problem { text: "The PS5 login passcode is wrong. Change it in the settings." } }
+    if c.wants_passcode {
+        if passcode.is_empty() { fail Problem { text: "This PS5 account has a login passcode. Enter it in the settings." } }
+        c.enter_passcode(passcode)
+    }
+    if c.outbox.len() > 0 {
+        let _ = std.sys.Net.send(fd, c.outbox) catch { _ => fail Problem { text: "The control connection broke." } }
+        c.outbox.clear()
+    }
+}
+
+priv fn random(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Problem } {
+    std.sys.Random.bytes(n) catch { _ => fail Problem { text: "No random numbers available." } }
+}
+
+priv fn stream_config(c: Connect, crypt: RpCrypt, session_id: str) -> StreamConfig needs { std.sys.Random } fails { Problem } {
+    let key: [u8; 32] = [0; 32]
+    while !valid_private_key(key) {
+        let r = random(32)?
+        for i in 0..32u64 { key[i] = r[i] }
+    }
+    let r = random(20)?
+    let tag = word_at(r, 16)
+    StreamConfig {
+        video: c.video
+        session_id: session_id.clone()
+        crypt
+        private_key: key
+        handshake_key: block_of(r)
+        tag: if tag == 0 { 1 } else { tag }
+    }
+}
+
+priv fn flush(fd: std.os.Fd, mut s: Stream) needs { std.sys.Net } {
+    let out = std.mem.take(mut s.takion.outbox)
+    // A datagram the network refuses is as good as lost; the protocol copes with that.
+    for d in out { let _ = std.sys.Net.send(fd, d) catch { _ => {} } }
+}
+
+/// Plays until `Rider.stopping`, or fails with what went wrong.
+pub fn play(c: Connect) needs { Rider, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Problem } {
+    let regist_key = sixteen(hex_bytes(c.paired.regist_key, 16) ?? [])
+    let rp_key = sixteen(hex_bytes(c.paired.rp_key, 16) ?? [])
+    if regist_key is .None || rp_key is .None { fail Problem { text: "The saved pairing is damaged. Pair again." } }
+    Rider.status("Asking the PS5 for a session")
+    let crypt = RpCrypt.session(session_nonce(c)?, rp_key ?? [0; 16])
+    std.sys.Clock.sleep(std.time.millis(10))
+
+    let control = Control.new(crypt)
+    let ctrl = dial(c.host, c.session_port)?
+    defer std.sys.Net.close_quiet(move ctrl)
+    let opening = control.request(c.host, regist_key ?? [0; 16], block_of(random(16)?), c.video.codec, c.session_port)
+    let (h, early) = request(ctrl, std.bytes.of_str(opening), 5000)?
+    if h.code != 200 { fail Problem { text: refusal(h) } }
+    control.accepted(h)
+    if !control.receive(early) { fail Problem { text: "The control connection got out of step." } }
+
+    let id_deadline = now_ms() + SESSION_ID_WAIT_MS
+    while control.session_id is .None {
+        if Rider.stopping() { return }
+        pump_control(ctrl, mut control, c.passcode)?
+        if now_ms() > id_deadline { control.use_session_id("${now_ms()}${std.enc.base64_str(random(48)?, .Standard)}") }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    pump_control(ctrl, mut control, c.passcode)?
+
+    Rider.status("Starting the stream")
+    let addr = std.sys.SocketAddr.parse_ip(c.host, c.stream_port) catch { _ => fail Problem { text: "\"${c.host}\" is not an IP address." } }
+    let udp = std.sys.dial_udp(addr) catch { _ => fail Problem { text: "Could not open the stream connection." } }
+    defer std.sys.Net.close_quiet(move udp)
+    let _ = std.sys.Net.set_nonblocking(udp, true) catch { _ => {} }
+    let s = Stream.new(stream_config(c, crypt, control.session_id ?? "")?, now_ms())
+    let live = false
+    while s.state != .Ended {
+        pump_control(ctrl, mut control, c.passcode)?
+        let count: u64 = 0
+        // Bounded, so that a flood of video cannot hold up the controller.
+        while count < 64 {
+            let d = std.bytes.Bytes.new()
+            let n = try { std.sys.Net.recv_upto(udp, mut d, 2048)? } catch { _ => 0 }
+            if n == 0 { break }
+            count += 1
+            s.receive(d, now_ms())
+        }
+        s.tick(Rider.pad(), now_ms())
+        if Rider.stopping() { s.stop(now_ms()) }
+        flush(udp, mut s)
+        let samples = std.mem.take(mut s.video.samples)
+        for v in samples { Rider.video(v.header, v.data) }
+        let frames = std.mem.take(mut s.audio.frames)
+        if s.audio_format is .Some(format) { for f in frames { Rider.audio(format, f) } }
+        if !live && s.state == .Live { live = true; Rider.status("Connected") }
+        if count == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
+    }
+    if !Rider.stopping() { fail Problem { text: s.reason } }
+}

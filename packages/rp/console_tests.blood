@@ -147,11 +147,22 @@ fn Console.receive(mut c: Console, d: [u8]) {
 
 const CONSOLE_KEY: [u8; 32] = [7; 32]
 
+/// The key is the last thing in the launch request.
+fn Console.read_handshake_key(c: Console, sealed: [u8]) -> [u8; 16] {
+    let spec = std.enc.base64_decode_vec(sealed, .Standard) ?? []
+    let mask = Vec.filled<u8>(spec.len(), 0)
+    c.config.crypt.encrypt(0, mut mask)
+    for i in 0..spec.len() { spec[i] = spec[i] ^ mask[i] }
+    let end = spec.len() - 3
+    block_of(std.enc.base64_decode_vec(spec.view_of()[end - 24..end], .Standard) ?? [])
+}
+
 fn Console.on_message(mut c: Console) {
     let m = std.mem.take(mut c.partial)
     if message_kind(m) == .Some(MSG_BIG) {
         let big = pb_bytes(m, FIELD_BIG) ?? []
         let key = pb_bytes(big, 5) ?? []
+        c.config.handshake_key = c.read_handshake_key(pb_bytes(big, 3) ?? [])
         assert std.crypto.hmac_sha256(c.config.handshake_key, key) == (pb_bytes(big, 6) ?? [])
         let mine = public_key(CONSOLE_KEY)
         let w = proto.Writer.new()

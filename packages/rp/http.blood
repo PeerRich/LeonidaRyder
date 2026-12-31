@@ -1,0 +1,110 @@
+/// The few pieces of HTTP that Remote Play uses, over plain TCP and UDP.
+namespace rp
+
+/// Something that went wrong, worded for the person riding.
+pub struct Problem { pub text: str }
+
+impl std.Show for Problem {
+    fn show(x: Self, mut s: str) { s.push(x.text) }
+}
+
+pub struct Head { pub code: u32, priv lines: Vec<str> }
+
+/// Parses a status line and headers. Names are compared without case.
+pub fn Head.parse(text: str) -> Option<Head> {
+    let lines = text.lines()
+    if lines.is_empty() || !lines[0].starts_with("HTTP/1.") { return .None }
+    let words = lines[0].split(" ")
+    if words.len() < 2 { return .None }
+    let code = std.num.parse_u64(words[1]) ?? 0
+    if code > 999 { return .None }
+    .Some(Head { code: code.to_u32(), lines })
+}
+
+pub fn Head.get(h: Head, name: str) -> Option<str> {
+    for i in 1..std.num.max(1, h.lines.len()) {
+        let line = h.lines[i]
+        let colon = line.find(":") ?? continue
+        if std.text.eq_ignore_ascii_case(line[0..colon], name) { return .Some(line[colon + 1..line.len()].trim()) }
+    }
+    .None
+}
+
+/// Where the body starts, once the whole head is there.
+pub fn head_end(d: [u8]) -> Option<u64> {
+    for i in 3..std.num.max(3, d.len()) {
+        if d[i] == 10 && d[i - 1] == 13 && d[i - 2] == 10 && d[i - 3] == 13 { return .Some(i + 1) }
+    }
+    .None
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+priv fn would_block(e: std.sys.IoError) -> bool { e.kind == .WouldBlock }
+
+/// Appends what has arrived. False when the connection is closed.
+priv fn receive_some(fd: std.os.Fd, mut into: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    try { std.sys.Net.recv_upto(fd, mut into, 4096)? > 0 } catch { e => would_block(e) }
+}
+
+priv const RESPONSE_MAX: u64 = 4096
+
+/// Sends a request and waits for the head, plus the body its Content-Length promises.
+/// Returns the head and whatever followed it. The socket is left non-blocking.
+priv fn request(fd: std.os.Fd, data: [u8], timeout_ms: u64) -> (Head, Vec<u8>)
+    needs { std.sys.Net, std.sys.Clock } fails { Problem }
+{
+    let _ = try { std.sys.Net.send(fd, data)? } catch { _ => fail Problem { text: "The PS5 closed the connection." } }
+    let _ = try { std.sys.Net.set_nonblocking(fd, true)? } catch { _ => fail Problem { text: "The connection failed." } }
+    let got = std.bytes.Bytes.new()
+    let deadline = now_ms() + timeout_ms
+    loop {
+        let open = receive_some(fd, mut got)
+        if head_end(got) is .Some(end) {
+            let text = std.text.from_utf8_slice(got.view_range(0, end)) ?? ""
+            if Head.parse(text) is .Some(h) {
+                let length = std.num.parse_u64(h.get("Content-Length") ?? "0") ?? 0
+                if length > RESPONSE_MAX { fail Problem { text: "The PS5 sent an answer that is too long." } }
+                if got.len() >= end + length { return (h, got.view_range(end, got.len()).to_vec()) }
+            } else { fail Problem { text: "The PS5 sent an unreadable answer." } }
+        }
+        if got.len() > RESPONSE_MAX * 2 { fail Problem { text: "The PS5 sent an answer that is too long." } }
+        if !open { fail Problem { text: "The PS5 closed the connection." } }
+        if now_ms() > deadline { fail Problem { text: "The PS5 did not answer in time." } }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+}
+
+priv fn dial(host: str, port: u16) -> std.os.Fd needs { std.sys.Net } fails { Problem } {
+    let addr = std.sys.SocketAddr.parse_ip(host, port) catch { _ => fail Problem { text: "\"$host\" is not an IP address." } }
+    std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { _ => fail Problem { text: "Could not connect to the PS5 at $host. Is it on, with Remote Play enabled?" } }
+}
+
+/// Reads hexadecimal of up to `out` bytes, zero-padded at the end.
+priv fn hex_bytes(text: str, size: u64) -> Option<Vec<u8>> {
+    let b = std.bytes.Bytes.new()
+    let _ = b.push_hex_decoded(text) catch { _ => return .None }
+    if b.is_empty() || b.len() > size { return .None }
+    let v = b.into_vec()
+    while v.len() < size { v.push(0) }
+    .Some(v)
+}
+
+priv fn sixteen(v: [u8]) -> Option<[u8; 16]> {
+    if v.len() != 16 { return .None }
+    .Some(block_of(v))
+}
+
+/// What the PS5 says about itself when it refuses.
+priv fn refusal(h: Head) -> str {
+    let reason = hex_bytes(h.get("RP-Application-Reason") ?? "", 4) ?? [0, 0, 0, 0]
+    let code = word_at(reason, 0)
+    match code {
+        0x80108B09 => "The PS5 refused the PIN. Check that it has not expired."
+        0x80108B02 => "The PS5 does not know this PSN account. Check the Account ID."
+        0x80108B10 => "Remote Play is already in use on the PS5."
+        0x80108B15 => "Remote Play crashed on the PS5. Restart the console."
+        0x80108B11 => "The PS5's Remote Play version does not match."
+        _ => "The PS5 refused with HTTP ${h.code}."
+    }
+}

@@ -1,0 +1,86 @@
+/// Finds PS5s on the local network and wakes them from rest mode.
+namespace rp
+
+priv const DISCOVERY_PORT: u16 = 9302
+priv const DISCOVERY_VERSION: str = "00030010"
+
+@derive(Eq, Show)
+pub struct Found {
+    pub ip: str
+    pub name: str
+    /// In rest mode: it has to be woken before a session.
+    pub resting: bool
+    /// The game running on it, empty if none.
+    pub game: str
+}
+
+pub fn parse_discovery(ip: str, text: str) -> Option<Found> {
+    let h = Head.parse(text)?
+    if h.code != 200 && h.code != 620 { return .None }
+    if (h.get("host-type") ?? "PS5") != "PS5" { return .None }
+    .Some(Found { ip: ip.clone(), name: h.get("host-name") ?? "PS5", resting: h.code == 620, game: h.get("running-app-name") ?? "" })
+}
+
+priv fn search_packet() -> Vec<u8> {
+    std.bytes.of_str("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:$DISCOVERY_VERSION\n\0")
+}
+
+/// The wake-up packet; its credential is the pairing key, whose bytes spell a hexadecimal number.
+pub fn wake_packet(regist_key: str) -> Option<Vec<u8>> {
+    let n: u64 = 0
+    for b in hex_bytes(regist_key, 16)? {
+        if b == 0 { break }
+        let digit = if b >= 48 && b <= 57 { b - 48 } else if b >= 97 && b <= 102 { b - 87 } else if b >= 65 && b <= 70 { b - 55 } else { return .None }
+        if n >> 60 != 0 { return .None }
+        n = (n << 4) | digit.to_u64()
+    }
+    .Some(std.bytes.of_str("WAKEUP * HTTP/1.1\nclient-type:vr\nauth-type:R\nmodel:w\napp-type:r\nuser-credential:$n\ndevice-discovery-protocol-version:$DISCOVERY_VERSION\n\0"))
+}
+
+/// The PS5 answers only requests from ports 9303 to 9319.
+priv fn discovery_socket() -> std.os.Fd needs { std.sys.Net } fails { Problem } {
+    for port in 9303..9320u16 {
+        if (try std.sys.bind_udp(std.sys.SocketAddr.unspecified(port))) is .Ok(fd) {
+            let _ = try { std.sys.Net.set_nonblocking(fd, true)?; std.sys.Net.set_broadcast(fd, true)? } catch { _ => {} }
+            return fd
+        }
+    }
+    fail Problem { text: "No free network port to search from." }
+}
+
+/// Looks for consoles for `wait_ms`, or only at `host` if given.
+pub fn discover(host: str, wait_ms: u64) -> Vec<Found> needs { std.sys.Net, std.sys.Clock } fails { Problem } {
+    let out: Vec<Found> = []
+    let to = if host.is_empty() { "255.255.255.255" } else { host.clone() }
+    let addr = std.sys.SocketAddr.parse_ip(to, DISCOVERY_PORT) catch { _ => fail Problem { text: "\"$to\" is not an IP address." } }
+    let fd = discovery_socket()?
+    defer std.sys.Net.close_quiet(move fd)
+    let start = now_ms()
+    let next = start
+    while now_ms() - start < wait_ms {
+        if now_ms() >= next {
+            next = now_ms() + 500
+            let _ = std.sys.Net.send_to(fd, addr, search_packet()) catch { _ => fail Problem { text: "Could not search the network. Allow LeonidaRyder under Privacy & Security, Local Network." } }
+        }
+        let got = std.bytes.Bytes.new()
+        if (try std.sys.Net.recv_from(fd, mut got, 1500)) is .Ok(from) {
+            let text = std.text.from_utf8_slice(got) ?? ""
+            if parse_discovery(from.addr.ip().text(), text) is .Some(f) {
+                let known = false
+                for o in out { if o.ip == f.ip { known = true } }
+                if !known { out.push(f) }
+            }
+        } else { std.sys.Clock.sleep(std.time.millis(10)) }
+        if !host.is_empty() && out.len() > 0 { break }
+    }
+    out
+}
+
+pub fn wake(host: str, regist_key: str) needs { std.sys.Net } fails { Problem } {
+    let addr = std.sys.SocketAddr.parse_ip(host, DISCOVERY_PORT) catch { _ => fail Problem { text: "\"$host\" is not an IP address." } }
+    if wake_packet(regist_key) is .Some(p) {
+        let fd = discovery_socket()?
+        defer std.sys.Net.close_quiet(move fd)
+        let _ = std.sys.Net.send_to(fd, addr, p) catch { _ => fail Problem { text: "Could not reach the PS5 at $host." } }
+    } else { fail Problem { text: "The saved pairing is damaged. Pair again." } }
+}
