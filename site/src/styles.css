@@ -102,6 +102,14 @@ img, svg { display: block; max-width: 100%; }
 @media (hover: hover) { .cta .button:hover { background: var(--pink-text); color: var(--ink); } }
 .hero .fine { max-width: min(46ch, 29vw); margin-top: 16px; font-size: .875rem; }
 
+/* The height is X's rendered embed, so the page doesn't move when it loads.
+   The light color scheme keeps the iframe's corners transparent. */
+.post { color-scheme: light; }
+.post > div { min-height: 757px; }
+.post .twitter-tweet { max-width: 358px; margin: 0 auto !important; }
+.post blockquote { padding: 20px; border: 1px solid var(--lavender); border-radius: 12px; }
+.post blockquote p { margin: 0 0 16px; }
+
 .feature { display: grid; grid-template-columns: 7fr 5fr; align-items: center; gap: clamp(28px, 5vw, 72px); margin-top: clamp(48px, 7vw, 88px); }
 .feature > * { min-width: 0; }
 .flip { grid-template-columns: 5fr 7fr; }

@@ -1,0 +1,22 @@
+---
+const url = 'https://x.com/peer_rich/status/2138641803934937245';
+---
+<section class="wrap post" aria-label="Launch post on X">
+  <div>
+  <blockquote class="twitter-tweet" data-dnt="true" data-theme="dark" data-align="center" data-width="358">
+    <p lang="en">i built Leonida Ryder; ride a bike through Leonida written in <a href="https://x.com/blood_lang">@blood_lang</a><br /><br />compatible with most Bluetooth stationary bikes (DH Fitlife, Zwift)<br /><br />a full PS Remote Play client native for MacOS app using Webcam for leaning left and right<br /><br />no mod required. any PS5</p>
+    <a href={url}>Peer Richelsen (@peer_rich), December 31, 2026</a>
+  </blockquote>
+  </div>
+  <script is:inline>
+    // X's script is heavy, so it loads only when the post is on screen.
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      const script = document.createElement('script');
+      script.src = 'https://platform.twitter.com/widgets.js';
+      script.async = true;
+      document.head.append(script);
+    }).observe(document.querySelector('.post > div'));
+  </script>
+</section>
