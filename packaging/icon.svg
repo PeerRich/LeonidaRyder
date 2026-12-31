@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The site's dotted r (site/src/lib/wordmark.mjs) on Apple's 824-in-1024 icon grid. -->
+  <defs>
+    <linearGradient id="navy" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34366B"/>
+      <stop offset="1" stop-color="#2B2D5E"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#navy)"/>
+  <g transform="translate(389.5 270.5) scale(7)">
+    <path d="M0 37C0 14 14 3 38 3" fill="none" stroke="#F5E9E0" stroke-width="15" stroke-linecap="round"/>
+    <circle cx="0" cy="63" r="10.5" fill="#F0507A"/>
+  </g>
+</svg>
