@@ -1,7 +1,7 @@
 /// Pairing and a whole session over real sockets, against a pretend PS5 on this machine.
 namespace rp
 
-test "session and pairing keys match chiaki-ng for a PS5" {
+test "session and pairing keys match known values for a PS5" {
     let nonce: [u8; 16] = [0; 16]
     let morning: [u8; 16] = [0; 16]
     let ambassador: [u8; 16] = [0; 16]

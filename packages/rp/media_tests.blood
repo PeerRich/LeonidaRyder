@@ -98,7 +98,7 @@ test "input: events in the order the console expects" {
     assert input_events(idle, idle).is_empty()
 }
 
-test "input: stick packet matches chiaki-ng byte for byte" {
+test "input: stick packet matches the known bytes" {
     let p = stick_payload(pad.State { left_x: 0x1234, left_y: -2, right_x: -32767, right_y: 32767 })
     assert p == b"\xA0\xFF\x7F\xFF\x7F\xFF\x7F\xFF\x7F\x99\x99\xFF\x7F\xFE\xF7\xEF\x1F\x12\x34\xFF\xFE\x80\x01\x7F\xFF\x00\x00\x01"
 }

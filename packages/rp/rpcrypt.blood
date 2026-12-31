@@ -1,5 +1,5 @@
 /// The cipher used while pairing, for the control connection and inside the launch request.
-/// Names follow chiaki-ng: "bright" is the AES key, "ambassador" seeds each message's IV.
+/// "bright" is the AES key, "ambassador" seeds each message's IV.
 namespace rp
 
 priv const IV_KEY: [u8; 16] = b"\x46\x46\x87\xB3\x49\xCA\x8C\xE8\x59\xC5\x27\x0F\x5D\x7A\x69\xD6"

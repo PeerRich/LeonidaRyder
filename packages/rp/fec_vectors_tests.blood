@@ -1,4 +1,4 @@
-/// Error-correction cases from chiaki-ng (test/fec_test_cases.inl, AGPL-3.0), cut to 12 bytes per unit.
+/// Known error-correction cases, cut to 12 bytes per unit. See NOTICE for their source.
 /// Each is "data-units parity-units erased-units" and the intact units.
 namespace rp
 

@@ -1,4 +1,4 @@
-/// The protobuf messages of the stream connection (chiaki-ng's takion.proto), only the fields in use.
+/// The protobuf messages of the stream connection, only the fields in use.
 namespace rp
 
 pub const MSG_BIG: u32 = 0

@@ -1,4 +1,4 @@
-/// Test vectors from chiaki-ng (test/*.c, AGPL-3.0).
+/// Known test vectors for the ciphers and packets. See NOTICE for their source.
 namespace rp
 
 const T_ECDH_HANDSHAKE_KEY: [u8; 16] = b"\xFC\x5D\x4B\xA0\x3A\x35\x3A\xBB\x6A\x7F\xAC\x79\x1B\x17\xBB\x34"

@@ -1,4 +1,4 @@
-/// Constant tables of the PS5 Remote Play handshake, taken from chiaki-ng (lib/src/rpcrypt.c, AGPL-3.0).
+/// Constant tables of the PS5 Remote Play handshake. See NOTICE for their source.
 namespace rp
 
 pub const SESSION_KEYS_A: [u8; 3584] = [
