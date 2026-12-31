@@ -1,0 +1,359 @@
+/// A pretend PS5 for the tests: the console's half of the handshake, the keys and the media packets.
+namespace rp
+
+struct Console {
+    tag: u32
+    client_tag: u32
+    config: StreamConfig
+    number: u32
+    video_number: u16
+    local: Option<GkCrypt>
+    remote: Option<GkCrypt>
+    pos: u64
+    /// Protobuf messages from the client, pieces joined.
+    got: Vec<Vec<u8>>
+    partial: Vec<u8>
+    inputs: Vec<Vec<u8>>
+    congestion: u64
+    bad_macs: u64
+    out: Vec<Vec<u8>>
+    /// Leaves messages unacknowledged, as if the acknowledgements got lost.
+    silent: bool
+}
+
+fn Console.new(move config: StreamConfig) -> Console {
+    Console {
+        tag: 0xC0A50001, client_tag: 0, config, number: 0xC0A50001, video_number: 0xFFFA, local: .None, remote: .None, pos: 0
+        got: [], partial: [], inputs: [], congestion: 0, bad_macs: 0, out: [], silent: false
+    }
+}
+
+fn Console.control(mut c: Console, chunk: u8, payload: [u8]) {
+    let p = control_packet(c.client_tag, c.pos, chunk, if chunk == CHUNK_DATA { 1 } else { 0 }, payload)
+    if c.local is .Some(g) {
+        if packet_mac(g, p, c.pos) is .Some(mac) { for i in 0..4u64 { p[5 + i] = mac[i] } }
+        c.pos += 64
+    }
+    c.out.push(p)
+}
+
+fn Console.send(mut c: Console, channel: u16, data: [u8]) {
+    let p: Vec<u8> = []
+    p.push_u32_be(c.number)
+    p.push_u16_be(channel)
+    p.push_u16_be(0)
+    p.push(0)
+    p.push_bytes(data)
+    c.number = next_number(c.number, 32)
+    c.control(CHUNK_DATA, p)
+}
+
+fn Console.media(mut c: Console, video: bool, frame: u16, unit: u16, units: u16, parity: u16, data: [u8]) {
+    let p: Vec<u8> = [if video { PACKET_VIDEO } else { PACKET_AUDIO }]
+    if video { p.push_u16_be(c.video_number); c.video_number = after(c.video_number) } else { p.push_u16_be(frame) }
+    p.push_u16_be(frame)
+    let layout = if video { (unit.to_u32() << 21) | ((units.to_u32() - 1) << 10) | parity.to_u32() }
+        else { (unit.to_u32() << 24) | ((units.to_u32() - 1) << 16) | parity.to_u32() }
+    p.push_u32_be(layout)
+    p.push(if video { 3 } else { 5 })
+    p.push_u32_be(0)
+    p.push_u32_be((c.pos & 0xFFFFFFFF).to_u32())
+    if video { p.push_bytes([3, 0x67, 0]) } else { p.push_bytes([0, 0]) }
+    let body = data.to_vec()
+    if c.local is .Some(g) {
+        g.apply(c.pos + 16, mut body)
+        p.push_bytes(body)
+        let mac = g.gmac(c.pos, p)
+        for i in 0..4u64 { p[10 + i] = mac[i] }
+    }
+    c.pos += (data.len() + 47) / 16 * 16
+    c.out.push(p)
+}
+
+/// Splits a frame into units with parity and sends the ones not in `drop`.
+fn Console.frame(mut c: Console, number: u16, data: [u8], unit_size: u64, parity: u64, drop: [u64]) {
+    let k = (data.len() + unit_size - 3) / (unit_size - 2)
+    let buf = Vec.filled<u8>((k + parity) * unit_size, 0)
+    let sizes: Vec<u64> = []
+    for i in 0..k {
+        let from = i * (unit_size - 2)
+        let part = data[from..std.num.min(data.len(), from + unit_size - 2)]
+        let short = unit_size - 2 - part.len()
+        buf[i * unit_size] = (short >> 8).to_u8()
+        buf[i * unit_size + 1] = (short & 0xFF).to_u8()
+        for j in 0..part.len() { buf[i * unit_size + 2 + j] = part[j] }
+        sizes.push(part.len() + 2)
+    }
+    let g = Galois.new()
+    g.protect(mut buf, unit_size, unit_size, k, parity)
+    for i in 0..k + parity {
+        let size = if i < k { sizes[i] } else { unit_size }
+        let skip = false
+        for d in drop { if d == i { skip = true } }
+        if skip { c.video_number = after(c.video_number) } else {
+            c.media(true, number, i.to_u16(), (k + parity).to_u16(), parity.to_u16(), buf.view_of()[i * unit_size..i * unit_size + size])
+        }
+    }
+}
+
+fn Console.receive(mut c: Console, d: [u8]) {
+    let kind = d[0] & 0xF
+    if kind == PACKET_FEEDBACK_HISTORY || kind == PACKET_FEEDBACK_STATE {
+        if c.remote is .Some(g) {
+            let pos = word_at(d, 4).to_u64()
+            let clean = d.to_vec()
+            for i in 0..4u64 { clean[8 + i] = 0 }
+            if g.gmac(pos, clean) != d[8..12] { c.bad_macs += 1; return }
+            let body = d[12..d.len()].to_vec()
+            g.apply(pos + 16, mut body)
+            let all: Vec<u8> = [kind, d[3]]
+            all.push_bytes(body)
+            c.inputs.push(all)
+        }
+        return
+    }
+    if c.remote is .Some(g) {
+        let at = seal_offsets(kind) ?? (0, 0)
+        let mac = packet_mac(g, d, word_at(d, at.1).to_u64()) ?? [0, 0, 0, 0]
+        if mac != d[at.0..at.0 + 4] { c.bad_macs += 1; return }
+    }
+    if kind == PACKET_CONGESTION { c.congestion += 1; return }
+    let body = d[17..d.len()]
+    match d[13] {
+        CHUNK_INIT => {
+            c.client_tag = word_at(body, 0)
+            let p: Vec<u8> = []
+            p.push_u32_be(c.tag)
+            p.push_u32_be(RECEIVE_WINDOW)
+            p.push_u32_be(0x00640064)
+            p.push_u32_be(c.tag)
+            for i in 0..32u8 { p.push(i) }
+            c.control(CHUNK_INIT_ACK, p)
+        }
+        CHUNK_COOKIE => { assert body.len() == 32 && body[31] == 31; c.control(CHUNK_COOKIE_ACK, []) }
+        CHUNK_DATA => {
+            if c.silent { return }
+            c.partial.push_bytes(if c.partial.is_empty() { body[9..body.len()] } else { body[8..body.len()] })
+            if d[14] == 1 { c.on_message() }
+            let p: Vec<u8> = []
+            p.push_u32_be(word_at(body, 0))
+            p.push_u32_be(RECEIVE_WINDOW)
+            p.push_u32_be(0)
+            c.control(CHUNK_DATA_ACK, p)
+        }
+        _ => {}
+    }
+}
+
+const CONSOLE_KEY: [u8; 32] = [7; 32]
+
+fn Console.on_message(mut c: Console) {
+    let m = std.mem.take(mut c.partial)
+    if message_kind(m) == .Some(MSG_BIG) {
+        let big = pb_bytes(m, FIELD_BIG) ?? []
+        let key = pb_bytes(big, 5) ?? []
+        assert std.crypto.hmac_sha256(c.config.handshake_key, key) == (pb_bytes(big, 6) ?? [])
+        let mine = public_key(CONSOLE_KEY)
+        let w = proto.Writer.new()
+        w.present_uint32(3, 1)
+        w.present_uint32(4, 1)
+        w.present_bytes(8, mine)
+        w.present_bytes(9, std.crypto.hmac_sha256(c.config.handshake_key, mine))
+        c.send(1, message_with(MSG_BANG, FIELD_BANG, w.finish()))
+        if shared_secret(CONSOLE_KEY, key) is .Some(secret) {
+            c.local = .Some(GkCrypt.new(GK_REMOTE, c.config.handshake_key, secret))
+            c.remote = .Some(GkCrypt.new(GK_LOCAL, c.config.handshake_key, secret))
+        }
+    }
+    c.got.push(m)
+}
+
+fn Console.send_info(mut c: Console, header: [u8]) {
+    let w = proto.Writer.new()
+    let r = proto.Writer.new()
+    r.present_uint32(1, 1920)
+    r.present_uint32(2, 1080)
+    r.present_bytes(3, header)
+    w.present_bytes(1, r.finish())
+    let audio: Vec<u8> = [2, 16]
+    audio.push_u32_be(48000)
+    audio.push_u32_be(480)
+    audio.push_u32_be(1)
+    w.present_bytes(2, audio)
+    c.send(1, message_with(MSG_STREAM_INFO, FIELD_STREAM_INFO, w.finish()))
+}
+
+fn test_config() -> StreamConfig {
+    StreamConfig {
+        video: VideoProfile {}
+        session_id: "1735600000abcdef"
+        crypt: RpCrypt.session([1; 16], [2; 16])
+        private_key: T_ECDH_LOCAL_PRIVATE_KEY
+        handshake_key: T_ECDH_HANDSHAKE_KEY
+        tag: 0x4823
+    }
+}
+
+/// Passes datagrams both ways until there is nothing left to say.
+fn exchange(mut s: Stream, mut c: Console, now: u64) {
+    for _ in 0..50u64 {
+        let up = std.mem.take(mut s.takion.outbox)
+        let quiet = up.is_empty()
+        for d in up { c.receive(d) }
+        let down = std.mem.take(mut c.out)
+        if quiet && down.is_empty() { return }
+        for d in down { s.receive(d, now) }
+    }
+    assert false
+}
+
+fn connected() -> (Stream, Console) {
+    let s = Stream.new(test_config(), 1000)
+    let c = Console.new(test_config())
+    exchange(mut s, mut c, 1001)
+    c.send_info(T_BITSTREAM_PARSE_H265_HEADER)
+    exchange(mut s, mut c, 1002)
+    (s, c)
+}
+
+/// A frame that looks like H.265: a real slice header, then filler.
+fn fake_frame(slice: [u8], size: u64) -> Vec<u8> {
+    let v = slice.to_vec()
+    for i in 0..size { v.push((i % 251).to_u8()) }
+    v
+}
+
+test "stream: handshake, keys, stream info, all sealed" {
+    let (s, c) = connected()
+    assert s.state == .Live && c.bad_macs == 0 && s.takion.forged == 0
+    let kinds: Vec<u32> = [message_kind(m) ?? 999 for m in c.got]
+    assert kinds.view_of() == [MSG_BIG, MSG_STREAM_INFO_ACK, MSG_CONTROLLER_CONNECTION, MSG_STREAM_INFO]
+    assert s.audio_format == .Some(AudioFormat { channels: 2, bits: 16, rate: 48000, frame_size: 480 })
+    // The launch request survives the scrambling and carries the handshake key.
+    let big = pb_bytes(c.got[0], FIELD_BIG) ?? []
+    let spec = std.enc.base64_decode_vec(pb_bytes(big, 3) ?? [], .Standard)?
+    let mask = Vec.filled<u8>(spec.len(), 0)
+    c.config.crypt.encrypt(0, mut mask)
+    for i in 0..spec.len() { spec[i] = spec[i] ^ mask[i] }
+    let text = std.text.from_utf8_slice(spec.view_of()[0..spec.len() - 1])?
+    assert spec[spec.len() - 1] == 0 && text.contains(std.enc.base64_str(T_ECDH_HANDSHAKE_KEY, .Standard))
+    assert text.contains("\"videoCodec\":\"hevc\"") && text.contains("\"width\":1920,\"height\":1080") && text.contains("\"bwKbpsSent\":15000")
+}
+
+test "stream: video survives lost packets, input arrives decrypted" {
+    let (s, c) = connected()
+    let i_frame = fake_frame(T_BITSTREAM_PARSE_H265_SLICE_I, 5000)
+    let p_frame = fake_frame(T_BITSTREAM_PARSE_H265_SLICE_P, 3000)
+    c.frame(1, i_frame, 1200, 2, [])
+    c.frame(2, p_frame, 1200, 2, [0, 2])
+    exchange(mut s, mut c, 1010)
+    // The gap in the numbers only closes once the wait is over.
+    s.tick(pad.State {}, 1040)
+    exchange(mut s, mut c, 1041)
+    assert s.video.samples.len() == 3
+    assert s.video.samples[0].header && s.video.samples[0].data.view_of() == T_BITSTREAM_PARSE_H265_HEADER
+    assert s.video.samples[1].data == i_frame && s.video.samples[2].data == p_frame
+    s.tick(pad.State { buttons: pad.CROSS, r2: 200 }, 1050)
+    exchange(mut s, mut c, 1051)
+    assert c.bad_macs == 0 && c.inputs.len() >= 2
+    let last = c.inputs[c.inputs.len() - 1].clone()
+    // Newest first: R2 at 200, then Cross down.
+    assert last.view_of() == [PACKET_FEEDBACK_HISTORY, 1, 0x80, 0x87, 200, 0x80, 0x88, 0xFF]
+}
+
+test "stream: a lost frame is reported, and video resumes with a new key frame" {
+    let (s, c) = connected()
+    let i_frame = fake_frame(T_BITSTREAM_PARSE_H265_SLICE_I, 2000)
+    let p_frame = fake_frame(T_BITSTREAM_PARSE_H265_SLICE_P, 2000)
+    c.frame(1, i_frame, 1000, 1, [])
+    c.frame(2, p_frame, 1000, 1, [0, 1])
+    c.frame(3, p_frame, 1000, 1, [])
+    exchange(mut s, mut c, 1010)
+    s.tick(pad.State {}, 1040)
+    exchange(mut s, mut c, 1041)
+    let kinds: Vec<u32> = [message_kind(m) ?? 999 for m in c.got]
+    assert kinds.contains(MSG_CORRUPT_FRAME) && kinds.contains(MSG_IDR_REQUEST)
+    // Frame 3 needs frame 2, so it is held back; frame 4 stands alone.
+    assert s.video.samples.len() == 2
+    c.frame(4, i_frame, 1000, 1, [])
+    c.frame(5, p_frame, 1000, 1, [])
+    exchange(mut s, mut c, 1050)
+    assert s.video.samples.len() == 4 && s.video.frames_lost > 0
+}
+
+test "stream: audio in order, once each, across a loss" {
+    let (s, c) = connected()
+    // Two units per packet: this frame and a repeat of the one before.
+    for n in 10..20u16 {
+        if n == 13 || n == 16 || n == 17 { continue }
+        let now: Vec<u8> = [n.to_u8(); 40].to_vec()
+        now.push_bytes([(n - 1).to_u8(); 40])
+        c.media(false, n, 0, 2, (40u16 << 8) | (1 << 4) | 1, now)
+    }
+    exchange(mut s, mut c, 1010)
+    let heard: Vec<u8> = [f[0] for f in s.audio.frames]
+    // 16 is gone for good (its repeat was in 17), 13 and 17 came as repeats.
+    assert heard.view_of() == [10u8, 11, 12, 13, 14, 15, 17, 18, 19]
+}
+
+test "stream: unacknowledged messages are sent again, forgeries dropped" {
+    let (s, c) = connected()
+    c.silent = true
+    s.tick(pad.State {}, 2100)
+    let first = std.mem.take(mut s.takion.outbox)
+    assert first.len() >= 1
+    s.tick(pad.State {}, 2200)
+    let _ = std.mem.take(mut s.takion.outbox)
+    s.tick(pad.State {}, 2301)
+    let again = std.mem.take(mut s.takion.outbox)
+    let same = false
+    for a in again { for f in first { if a == f && a[0] == 0 { same = true } } }
+    assert same
+    c.silent = false
+    c.send(1, message(MSG_HEARTBEAT))
+    let forged = c.out[c.out.len() - 1].clone()
+    forged[20] = forged[20] ^ 1
+    let before = s.takion.forged
+    s.receive(forged, 2302)
+    assert s.takion.forged == before + 1
+}
+
+test "stream: no answer, refusal and goodbye end it with a reason" {
+    let quiet = Stream.new(test_config(), 0)
+    for t in 0..16u64 { quiet.tick(pad.State {}, t * 1000) }
+    assert quiet.state == .Ended && quiet.reason.contains("did not answer") && quiet.takion.outbox.len() == 3
+    let (s, c) = connected()
+    c.send(1, disconnect_message("Server shutting down"))
+    exchange(mut s, mut c, 1010)
+    assert s.state == .Ended && s.reason.contains("Server shutting down")
+}
+
+test "stream: random datagrams never trap" {
+    let (s, _c) = connected()
+    let seed: u32 = 1
+    for n in 0..3000u64 {
+        let d: Vec<u8> = []
+        for _ in 0..n % 70 {
+            seed = std.u32.rotate_left(seed ^ 0x9E3779B9, 7) ^ (seed >> 3)
+            d.push((seed & 0xFF).to_u8())
+        }
+        s.receive(d, 1010)
+        let _ = parse_media(d, mut s.takion.keys)
+        let _ = parse_resolutions(d)
+        let _ = message_kind(d)
+    }
+    assert s.state == .Live
+}
+
+test "transport: congestion packet matches the upstream vector" {
+    let g = GkCrypt.new(2, T_TAKION_FORMAT_CONGESTION_HANDSHAKE_KEY, T_TAKION_FORMAT_CONGESTION_ECDH_SECRET)
+    assert packet_mac(g, T_TAKION_FORMAT_CONGESTION_BUF_EXPECTED, 0x1E5) == .Some([0x64, 0x8A, 0x7C, 0x74])
+}
+
+test "transport: media header matches the upstream vector" {
+    let keys = KeyState {}
+    if parse_media(T_AV_PACKET_PARSE_PACKET, mut keys) is .Some(p) {
+        assert p.video && p.number == 45 && p.frame == 5 && p.unit == 6 && p.units == 8 && p.parity == 1
+        assert p.profile == 0 && p.data.len() == 0x99
+    } else { assert false }
+}

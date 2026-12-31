@@ -1,0 +1,127 @@
+/// Controller input packets. Sticks go out as a state; buttons and triggers as a history of changes,
+/// each repeated in several packets because nothing acknowledges them.
+namespace rp
+
+/// One change: two or three bytes.
+@derive(Copy, Eq, Show)
+pub struct InputEvent { bytes: [u8; 3], len: u64 }
+
+/// Buttons in pad order from Cross to PS: the code when released, and what is added when pressed.
+/// Entries without `held` carry the state in a third byte instead.
+priv const BUTTON_CODES: [(u8, u8); 16] = [
+    (0x88, 0), (0x89, 0), (0x8A, 0), (0x8B, 0),
+    (0x82, 0), (0x83, 0), (0x80, 0), (0x81, 0),
+    (0x84, 0), (0x85, 0), (0x8F, 0xAF), (0x90, 0xB0),
+    (0x8C, 0xAC), (0x8D, 0xAD), (0x91, 0xB1), (0x8E, 0xAE),
+]
+
+priv fn button_event(index: u64, down: bool) -> InputEvent {
+    let (up, held) = BUTTON_CODES[index]
+    if held == 0 { InputEvent { bytes: [0x80, up, if down { 0xFF } else { 0 }], len: 3 } } else {
+        InputEvent { bytes: [0x80, if down { held } else { up }, 0], len: 2 }
+    }
+}
+
+/// Everything that changed: releases first, then presses, then L2 and R2.
+pub fn input_events(before: pad.State, now: pad.State) -> Vec<InputEvent> {
+    let out: Vec<InputEvent> = []
+    for down in [false, true] {
+        for i in 0..16u64 {
+            let bit = 1u32 << i.to_u32()
+            if before.pressed(bit) != now.pressed(bit) && now.pressed(bit) == down { out.push(button_event(i, down)) }
+        }
+    }
+    if before.l2 != now.l2 { out.push(InputEvent { bytes: [0x80, 0x86, now.l2], len: 3 }) }
+    if before.r2 != now.r2 { out.push(InputEvent { bytes: [0x80, 0x87, now.r2], len: 3 }) }
+    out
+}
+
+/// The 28-byte stick state. Motion sensors are reported as a controller lying still.
+pub fn stick_payload(s: pad.State) -> [u8; 28] {
+    let b: [u8; 28] = [0; 28]
+    b[0] = 0xA0
+    // Zero rotation is the middle of each range; gravity reads +1 g on y in a range of -5 to 5.
+    let still: [u16; 6] = [0x7FFF, 0x7FFF, 0x7FFF, 0x7FFF, 0x9999, 0x7FFF]
+    for i in 0..6u64 {
+        b[1 + i * 2] = (still[i] & 0xFF).to_u8()
+        b[2 + i * 2] = (still[i] >> 8).to_u8()
+    }
+    // The identity orientation, w largest: index 3, the other three at mid-scale.
+    let q: u32 = (3 << 1) | (0xFF << 3) | (0xFF << 12) | (0xFF << 21)
+    for i in 0..4u64 { b[13 + i] = ((q >> (i * 8).to_u32()) & 0xFF).to_u8() }
+    let sticks: [i16; 4] = [s.left_x, s.left_y, s.right_x, s.right_y]
+    for i in 0..4u64 {
+        let v = sticks[i].to_u16()
+        b[17 + i * 2] = (v >> 8).to_u8()
+        b[18 + i * 2] = (v & 0xFF).to_u8()
+    }
+    b[27] = 1
+    b
+}
+
+priv const HISTORY_EVENTS: u64 = 8
+priv const STATE_EVERY_MS: u64 = 200
+priv const TAIL_MS: [u64; 4] = [20, 50, 100, 200]
+
+pub struct InputPacket { pub history: bool, pub number: u16, pub events: u8, pub payload: Vec<u8> }
+
+/// Decides what to send as the controller changes and as time passes.
+pub struct InputSender {
+    priv pad: pad.State = pad.State {}
+    priv state_number: u16 = 0
+    priv history_number: u16 = 0
+    priv state_at: Option<u64> = .None
+    /// Newest first.
+    priv recent: std.VecDeque<InputEvent> = std.VecDeque.new<InputEvent>()
+    priv last_payload: Vec<u8> = []
+    priv last_at: u64 = 0
+    priv repeats: u64 = 4
+}
+
+@overflow(wrap)
+priv fn after(n: u16) -> u16 { n + 1 }
+
+@overflow(wrap)
+priv fn before_number(n: u16) -> u16 { n - 1 }
+
+priv fn InputSender.history_packet(s: InputSender) -> InputPacket {
+    // The console takes as many events as the number moved since the last packet it saw.
+    InputPacket { history: true, number: before_number(s.history_number), events: s.recent.len().to_u8(), payload: s.last_payload.clone() }
+}
+
+priv fn InputSender.state_packet(mut s: InputSender, now_ms: u64) -> InputPacket {
+    let number = s.state_number
+    s.state_number = after(number)
+    s.state_at = .Some(now_ms)
+    InputPacket { history: false, number, events: 1, payload: stick_payload(s.pad).to_vec() }
+}
+
+/// Call with the current controller state, at least every few milliseconds.
+pub fn InputSender.update(mut s: InputSender, now: pad.State, now_ms: u64) -> Vec<InputPacket> {
+    let out: Vec<InputPacket> = []
+    let events = input_events(s.pad, now)
+    let sticks_moved = s.pad.left_x != now.left_x || s.pad.left_y != now.left_y
+        || s.pad.right_x != now.right_x || s.pad.right_y != now.right_y
+    s.pad = now
+    let overdue = if s.state_at is .Some(t) { now_ms - t >= STATE_EVERY_MS } else { true }
+    if sticks_moved || overdue { out.push(s.state_packet(now_ms)) }
+    // One packet per change: the console applies only the newest event of a packet reliably.
+    for e in events {
+        s.recent.push_front(e)
+        if s.recent.len() > HISTORY_EVENTS { let _ = s.recent.pop_back() }
+        s.history_number = after(s.history_number)
+        s.last_payload.clear()
+        for i in 0..s.recent.len() {
+            if s.recent.get(i) is .Some(r) { for b in r.bytes[0..r.len] { s.last_payload.push(b) } }
+        }
+        s.last_at = now_ms
+        s.repeats = 0
+        out.push(s.history_packet())
+    }
+    // A lost final packet would leave a button held, so repeat it a few times.
+    if events.is_empty() && s.repeats < TAIL_MS.len() && now_ms >= s.last_at + TAIL_MS[s.repeats] {
+        s.repeats += 1
+        out.push(s.history_packet())
+    }
+    out
+}

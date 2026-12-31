@@ -1,0 +1,114 @@
+/// Forward error correction: Cauchy Reed-Solomon over GF(256), polynomial 0x11D.
+/// A frame has `k` data units and `m` parity units; any `k` of them restore the rest.
+namespace rp
+
+pub struct Galois { priv exp: Vec<u8>, priv log: Vec<u8> }
+
+pub fn Galois.new() -> Galois {
+    let exp = Vec.filled<u8>(510, 0)
+    let log = Vec.filled<u8>(256, 0)
+    let x: u32 = 1
+    for i in 0..255u64 {
+        exp[i] = x.to_u8()
+        exp[i + 255] = x.to_u8()
+        log[x.to_u64()] = i.to_u8()
+        x = x << 1
+        if x >= 256 { x = x ^ 0x11D }
+    }
+    Galois { exp, log }
+}
+
+priv fn Galois.mul(g: Galois, a: u8, b: u8) -> u8 {
+    if a == 0 || b == 0 { return 0 }
+    g.exp[g.log[a.to_u64()].to_u64() + g.log[b.to_u64()].to_u64()]
+}
+
+priv fn Galois.inverse(g: Galois, a: u8) -> u8 requires a != 0 {
+    g.exp[255 - g.log[a.to_u64()].to_u64()]
+}
+
+/// How much data unit `column` counts in parity unit `row`.
+priv fn Galois.coefficient(g: Galois, m: u64, row: u64, column: u64) -> u8 {
+    g.inverse((row ^ (m + column)).to_u8())
+}
+
+/// units[to] += units[from] * factor, over `size` bytes of units spaced `stride` apart.
+priv fn Galois.add_scaled(g: Galois, mut buf: Vec<u8>, stride: u64, size: u64, to: u64, from: u64, factor: u8) {
+    if factor == 0 { return }
+    let shift = g.log[factor.to_u64()].to_u64()
+    for i in 0..size {
+        let b = buf[from * stride + i]
+        if b != 0 {
+            let at = to * stride + i
+            buf[at] = buf[at] ^ g.exp[g.log[b.to_u64()].to_u64() + shift]
+        }
+    }
+}
+
+/// Restores the missing data units in place. `present` says which of the `k + m` units arrived.
+/// Returns false when too many are missing. Parity units are used as scratch space.
+pub fn Galois.restore(g: Galois, mut buf: Vec<u8>, stride: u64, size: u64, k: u64, m: u64, present: [bool]) -> bool
+    requires size <= stride && present.len == k + m && buf.len() >= (k + m) * stride
+{
+    // Coefficients index a field of 256 elements.
+    if k + m > 256 { return false }
+    let missing: Vec<u64> = [i for i in 0..k if !present[i]]
+    let n = missing.len()
+    if n == 0 { return true }
+    let rows: Vec<u64> = [r for r in 0..m if present[k + r]]
+    if rows.len() < n { return false }
+
+    // Take the surviving data out of each parity unit; what is left only involves missing units.
+    for i in 0..n {
+        for c in 0..k {
+            if present[c] { g.add_scaled(mut buf, stride, size, k + rows[i], c, g.coefficient(m, rows[i], c)) }
+        }
+    }
+    // Solve the n by n system by elimination, applying each step to the units as well.
+    let a = Vec.filled<u8>(n * n, 0)
+    for i in 0..n { for j in 0..n { a[i * n + j] = g.coefficient(m, rows[i], missing[j]) } }
+    // Which parity unit holds each row; swapping rows swaps these.
+    let unit: Vec<u64> = [k + rows[i] for i in 0..n]
+    for col in 0..n {
+        let pivot = col
+        while pivot < n && a[pivot * n + col] == 0 { pivot += 1 }
+        if pivot == n { return false }
+        if pivot != col {
+            for j in 0..n {
+                let t = a[pivot * n + j]
+                a[pivot * n + j] = a[col * n + j]
+                a[col * n + j] = t
+            }
+            let u = unit[pivot]
+            unit[pivot] = unit[col]
+            unit[col] = u
+        }
+        let scale = g.inverse(a[col * n + col])
+        for j in 0..n { a[col * n + j] = g.mul(a[col * n + j], scale) }
+        for i in 0..size {
+            let at = unit[col] * stride + i
+            buf[at] = g.mul(buf[at], scale)
+        }
+        for row in 0..n {
+            if row == col { continue }
+            let factor = a[row * n + col]
+            if factor == 0 { continue }
+            for j in 0..n { a[row * n + j] = a[row * n + j] ^ g.mul(factor, a[col * n + j]) }
+            g.add_scaled(mut buf, stride, size, unit[row], unit[col], factor)
+        }
+    }
+    for i in 0..n {
+        for b in 0..size { buf[missing[i] * stride + b] = buf[unit[i] * stride + b] }
+    }
+    true
+}
+
+/// Fills in the parity units; the console does this, the client only needs it to test itself.
+pub fn Galois.protect(g: Galois, mut buf: Vec<u8>, stride: u64, size: u64, k: u64, m: u64)
+    requires size <= stride && k + m <= 256 && buf.len() >= (k + m) * stride
+{
+    for r in 0..m {
+        for i in 0..size { buf[(k + r) * stride + i] = 0 }
+        for c in 0..k { g.add_scaled(mut buf, stride, size, k + r, c, g.coefficient(m, r, c)) }
+    }
+}

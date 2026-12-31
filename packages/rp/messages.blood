@@ -1,0 +1,131 @@
+/// The protobuf messages of the stream connection (chiaki-ng's takion.proto), only the fields in use.
+namespace rp
+
+pub const MSG_BIG: u32 = 0
+pub const MSG_BANG: u32 = 1
+pub const MSG_HEARTBEAT: u32 = 3
+pub const MSG_CORRUPT_FRAME: u32 = 5
+pub const MSG_DISCONNECT: u32 = 8
+pub const MSG_SENKUSHA: u32 = 12
+pub const MSG_STREAM_INFO: u32 = 13
+pub const MSG_STREAM_INFO_ACK: u32 = 14
+pub const MSG_CONTROLLER_CONNECTION: u32 = 21
+pub const MSG_IDR_REQUEST: u32 = 25
+pub const MSG_PROTOCOL_REQUEST: u32 = 31
+pub const MSG_PROTOCOL_REQUEST_ACK: u32 = 32
+
+/// Which field of the outer message holds each kind's payload.
+pub const FIELD_BIG: proto.FieldNumber = 2
+pub const FIELD_BANG: proto.FieldNumber = 3
+pub const FIELD_CORRUPT_FRAME: proto.FieldNumber = 6
+pub const FIELD_DISCONNECT: proto.FieldNumber = 10
+pub const FIELD_SENKUSHA: proto.FieldNumber = 14
+pub const FIELD_STREAM_INFO: proto.FieldNumber = 15
+pub const FIELD_CONTROLLER_CONNECTION: proto.FieldNumber = 22
+pub const FIELD_PROTOCOL_REQUEST: proto.FieldNumber = 31
+
+/// Finds a length-delimited field. `.None` when it is missing or the message is damaged.
+pub fn pb_bytes(d: [u8], number: u32) -> Option<[u8]> {
+    try {
+        let r = proto.Reader.new(d, proto.Options {})?
+        while r.next(d)? is .Some(f) {
+            if f.number() == number { return .Some(r.bytes_view(d, f)?) }
+        }
+        .None
+    } catch { _ => .None }
+}
+
+/// Finds a number, bool or enum field.
+pub fn pb_uint(d: [u8], number: u32) -> Option<u64> {
+    try {
+        let r = proto.Reader.new(d, proto.Options {})?
+        while r.next(d)? is .Some(f) {
+            if f.number() == number { return .Some(r.uint64(d, f)?) }
+        }
+        .None
+    } catch { _ => .None }
+}
+
+/// A message without payload.
+pub fn message(kind: u32) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_uint32(1, kind)
+    w.finish()
+}
+
+/// Wraps an encoded payload.
+pub fn message_with(kind: u32, field: proto.FieldNumber, payload: [u8]) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_uint32(1, kind)
+    w.present_bytes(field, payload)
+    w.finish()
+}
+
+pub fn message_kind(d: [u8]) -> Option<u32> { pb_uint(d, 1).map { move k => k.to_u32() } }
+
+pub fn disconnect_message(reason: str) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_string(1, reason)
+    message_with(MSG_DISCONNECT, FIELD_DISCONNECT, w.finish())
+}
+
+pub fn corrupt_frame_message(first: u16, last: u16) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_uint32(1, first.to_u32())
+    w.present_uint32(2, last.to_u32())
+    message_with(MSG_CORRUPT_FRAME, FIELD_CORRUPT_FRAME, w.finish())
+}
+
+/// Tells the console that a DualSense is connected.
+pub fn controller_message() -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_bool(2, true)
+    w.present_uint32(3, 6)
+    message_with(MSG_CONTROLLER_CONNECTION, FIELD_CONTROLLER_CONNECTION, w.finish())
+}
+
+/// The client's audio input format, which the console expects even though no microphone audio follows.
+pub fn microphone_message() -> Vec<u8> {
+    let header: Vec<u8> = [1, 16]
+    header.push_u32_be(48000)
+    header.push_u32_be(480)
+    header.push_u32_be(1)
+    let w = proto.Writer.new()
+    w.present_bytes(2, header)
+    message_with(MSG_STREAM_INFO, FIELD_STREAM_INFO, w.finish())
+}
+
+pub fn big_message(version: u32, session_id: str, launch_spec: str, key: [u8], signature: [u8]) -> Vec<u8> {
+    let w = proto.Writer.new()
+    w.present_uint32(1, version)
+    w.present_string(2, session_id)
+    w.present_string(3, launch_spec)
+    w.present_bytes(4, [0, 0, 0, 0])
+    w.present_bytes(5, key)
+    w.present_bytes(6, signature)
+    message_with(MSG_BIG, FIELD_BIG, w.finish())
+}
+
+@derive(Copy, Eq, Show)
+pub struct VideoProfile {
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    pub fps: u32 = 60
+    pub kbps: u32 = 15000
+    pub codec: Codec = .H265
+}
+
+/// The JSON request that starts the stream. Everything not a parameter is what the console expects to see.
+pub fn launch_spec(p: VideoProfile, mtu: u32, rtt_ms: u32, handshake_key: [u8; 16]) -> str {
+    let codec = match p.codec { .H264 => "avc", .H265 => "hevc" }
+    let key = std.enc.base64_str(handshake_key, .Standard)
+    std.text.join([
+        "{\"sessionId\":\"sessionId4321\",\"streamResolutions\":[{\"resolution\":{\"width\":${p.width},\"height\":${p.height}},\"maxFps\":${p.fps},\"score\":10}],"
+        "\"network\":{\"bwKbpsSent\":${p.kbps},\"bwLoss\":0.001000,\"mtu\":$mtu,\"rtt\":$rtt_ms,\"ports\":[53,2053]},\"slotId\":1,"
+        "\"appSpecification\":{\"minFps\":30,\"minBandwidth\":0,\"extTitleId\":\"ps3\",\"version\":1,\"timeLimit\":1,\"startTimeout\":100,\"afkTimeout\":100,\"afkTimeoutDisconnect\":100},"
+        "\"konan\":{\"ps3AccessToken\":\"accessToken\",\"ps3RefreshToken\":\"refreshToken\"},"
+        "\"requestGameSpecification\":{\"model\":\"bravia_tv\",\"platform\":\"android\",\"audioChannels\":\"5.1\",\"language\":\"sp\",\"acceptButton\":\"X\",\"connectedControllers\":[\"xinput\",\"ds3\",\"ds4\"],\"yuvCoefficient\":\"bt601\",\"videoEncoderProfile\":\"hw4.1\",\"audioEncoderProfile\":\"audio1\",\"adaptiveStreamMode\": \"resize\"},"
+        "\"userProfile\":{\"onlineId\":\"psnId\",\"npId\":\"npId\",\"region\":\"US\",\"languagesUsed\":[\"en\",\"jp\"]},"
+        "\"videoCodec\":\"$codec\",\"dynamicRange\":\"SDR\",\"handshakeKey\":\"$key\"}"
+    ], "")
+}

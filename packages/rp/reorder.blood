@@ -1,0 +1,78 @@
+/// Puts numbered packets back in order. Numbers wrap around; `bits` is 16 or 32.
+namespace rp
+
+priv struct Numbered<T> { number: u32, item: T }
+
+pub struct Reorder<T> {
+    /// The number expected next.
+    pub begin: u32
+    priv bits: u32
+    priv capacity: i64
+    /// When a packet lies beyond the window: true gives up on the oldest, false refuses the new one.
+    priv drop_oldest: bool
+    priv items: std.VecDeque<Numbered<T>>
+}
+
+pub fn Reorder.new<T>(begin: u32, bits: u32, capacity: u64, drop_oldest: bool) -> Reorder<T>
+    requires bits == 16 || bits == 32
+{
+    Reorder { begin, bits, capacity: capacity.to_i64(), drop_oldest, items: std.VecDeque.new<Numbered<T>>() }
+}
+
+/// Signed distance from `b` to `a` on the number circle.
+@overflow(wrap)
+priv fn distance(a: u32, b: u32, bits: u32) -> i64 {
+    if bits == 16 { (a - b).to_u16().to_i16().to_i64() } else { (a - b).to_i32().to_i64() }
+}
+
+@overflow(wrap)
+priv fn next_number(n: u32, bits: u32) -> u32 { if bits == 16 { (n + 1) & 0xFFFF } else { n + 1 } }
+
+pub fn Reorder.len<T>(q: Reorder<T>) -> u64 { q.items.len() }
+
+/// False when the packet was dropped: a repeat, too old, or beyond a full window.
+pub fn Reorder.push<T>(mut q: Reorder<T>, number: u32, move item: T) -> bool {
+    let ahead = distance(number, q.begin, q.bits)
+    if ahead < 0 { return false }
+    if ahead >= q.capacity {
+        if !q.drop_oldest { return false }
+        while ahead >= q.capacity {
+            q.begin = next_number(q.begin, q.bits)
+            ahead -= 1
+            if q.items.is_empty() { q.begin = number; break }
+            if distance(q.items.front_number(), q.begin, q.bits) < 0 { let _ = q.items.pop_front() }
+        }
+    }
+    // Nearly always in order already, so look from the back.
+    let later = std.VecDeque.new<Numbered<T>>()
+    let fits = true
+    while q.items.len() > 0 {
+        let d = distance(q.items.back_number(), number, q.bits)
+        if d < 0 { break }
+        if d == 0 { fits = false; break }
+        if q.items.pop_back() is .Some(x) { later.push_front(x) }
+    }
+    if fits { q.items.push_back(Numbered { number, item }) }
+    while later.pop_front() is .Some(x) { q.items.push_back(x) }
+    fits
+}
+
+priv fn std.VecDeque.front_number<T>(d: std.VecDeque<Numbered<T>>) -> u32 {
+    if d.front() is .Some(x) { x.number } else { 0 }
+}
+
+priv fn std.VecDeque.back_number<T>(d: std.VecDeque<Numbered<T>>) -> u32 {
+    if d.back() is .Some(x) { x.number } else { 0 }
+}
+
+/// The next packet in order, `.None` while it is missing.
+pub fn Reorder.pull<T>(mut q: Reorder<T>) -> Option<T> {
+    if q.items.is_empty() || q.items.front_number() != q.begin { return .None }
+    q.begin = next_number(q.begin, q.bits)
+    if q.items.pop_front() is .Some(x) { let Numbered { item, .. } = move x; .Some(item) } else { .None }
+}
+
+/// Stops waiting for the missing packets before the first one that did arrive.
+pub fn Reorder.skip_gap<T>(mut q: Reorder<T>) {
+    if !q.items.is_empty() { q.begin = q.items.front_number() }
+}

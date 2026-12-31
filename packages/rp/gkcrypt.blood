@@ -1,0 +1,190 @@
+/// The stream cipher: AES-128 in counter mode plus a truncated GMAC per packet.
+/// Every packet carries a position in one endless key stream; both sides count bytes from zero.
+namespace rp
+
+priv const GMAC_REFRESH_BYTES: u64 = 45000
+priv const GMAC_REFRESH_IV: u64 = 44910
+
+/// A GHASH element, first byte in the top bits of `hi`.
+@derive(Copy)
+priv struct Gf { hi: u64, lo: u64 }
+
+priv fn u64_at(b: [u8], at: u64) -> u64 {
+    (word_at(b, at).to_u64() << 32) | word_at(b, at + 4).to_u64()
+}
+
+/// Multiples of the hash key by every 4-bit value, so a block takes 32 steps rather than 128.
+@derive(Copy)
+priv struct GhashKey { table: [Gf; 16] }
+
+/// What the four bits shifted out at the bottom fold back in at the top (x^128 = x^7 + x^2 + x + 1).
+priv const FOLD: [u64; 16] = [
+    0x0000, 0x1C20, 0x3840, 0x2460, 0x7080, 0x6CA0, 0x48C0, 0x54E0,
+    0xE100, 0xFD20, 0xD940, 0xC560, 0x9180, 0x8DA0, 0xA9C0, 0xB5E0,
+]
+
+priv fn GhashKey.new(h: [u8; 16]) -> GhashKey {
+    let v = Gf { hi: u64_at(h, 0), lo: u64_at(h, 8) }
+    let k = GhashKey { table: [Gf { hi: 0, lo: 0 }; 16] }
+    k.table[8] = v
+    let i: u64 = 4
+    while i > 0 {
+        let carry = v.lo & 1
+        v = Gf { hi: (v.hi >> 1) ^ (if carry == 1 { 0xE100000000000000 } else { 0 }), lo: (v.lo >> 1) | (v.hi << 63) }
+        k.table[i] = v
+        i = i / 2
+    }
+    for high in [2u64, 4, 8] {
+        for low in 1..high {
+            let a = k.table[high]
+            let b = k.table[low]
+            k.table[high + low] = Gf { hi: a.hi ^ b.hi, lo: a.lo ^ b.lo }
+        }
+    }
+    k
+}
+
+priv fn GhashKey.mul(k: GhashKey, x: Gf) -> Gf {
+    let z = Gf { hi: 0, lo: 0 }
+    for half in 0..2u64 {
+        let word = if half == 0 { x.lo } else { x.hi }
+        for step in 0..16u64 {
+            let out = z.lo & 0xF
+            let t = k.table[(word >> (step * 4)) & 0xF]
+            z = Gf {
+                hi: (z.hi >> 4) ^ (FOLD[out] << 48) ^ t.hi
+                lo: ((z.lo >> 4) | (z.hi << 60)) ^ t.lo
+            }
+        }
+    }
+    z
+}
+
+priv fn GhashKey.absorb(k: GhashKey, start: Gf, data: [u8]) -> Gf {
+    let z = start
+    let at: u64 = 0
+    while at + 16 <= data.len() {
+        z = k.mul(Gf { hi: z.hi ^ u64_at(data, at), lo: z.lo ^ u64_at(data, at + 8) })
+        at += 16
+    }
+    if at < data.len() {
+        let last: [u8; 16] = [0; 16]
+        for i in at..data.len() { last[i - at] = data[i] }
+        z = k.mul(Gf { hi: z.hi ^ u64_at(last, 0), lo: z.lo ^ u64_at(last, 8) })
+    }
+    z
+}
+
+/// First four bytes of the AES-GCM tag over `data` as associated data, with a 16-byte IV and no plaintext.
+priv fn gmac4(key: [u8; 16], iv: [u8; 16], data: [u8]) -> [u8; 4] {
+    let aes = Aes.new(key)
+    let h = GhashKey.new(aes.encrypt([0; 16]))
+    let j = h.absorb(Gf { hi: 0, lo: 0 }, iv)
+    j = h.mul(Gf { hi: j.hi, lo: j.lo ^ 128 })
+    let j0: [u8; 16] = [0; 16]
+    for i in 0..8u64 {
+        j0[i] = ((j.hi >> (56 - 8 * i)) & 0xFF).to_u8()
+        j0[8 + i] = ((j.lo >> (56 - 8 * i)) & 0xFF).to_u8()
+    }
+    let s = h.absorb(Gf { hi: 0, lo: 0 }, data)
+    s = h.mul(Gf { hi: s.hi ^ (data.len() * 8), lo: s.lo })
+    let mask = aes.encrypt(j0)
+    let tag: [u8; 4] = [0; 4]
+    for i in 0..4u64 { tag[i] = ((s.hi >> (56 - 8 * i)) & 0xFF).to_u8() ^ mask[i] }
+    tag
+}
+
+/// The IV plus a counter, as one little-endian number.
+@overflow(wrap)
+priv fn counter_add(iv: [u8; 16], n: u64) -> [u8; 16] {
+    let out = iv
+    let i: u64 = 0
+    let carry: u64 = n
+    while i < 16 && carry != 0 {
+        let sum = iv[i].to_u64() + (carry & 0xFF)
+        out[i] = (sum & 0xFF).to_u8()
+        carry = (carry >> 8) + (sum >> 8)
+        i += 1
+    }
+    out
+}
+
+priv fn gmac_key(index: u64, base: [u8; 16], iv: [u8; 16]) -> [u8; 16] {
+    let seed: [u8; 32] = [0; 32]
+    let moved = counter_add(iv, index * GMAC_REFRESH_IV)
+    for i in 0..16u64 { seed[i] = base[i]; seed[16 + i] = moved[i] }
+    let d = std.crypto.sha256(seed)
+    let out: [u8; 16] = [0; 16]
+    for i in 0..16u64 { out[i] = d[i] ^ d[16 + i] }
+    out
+}
+
+/// One direction of the stream. The client encrypts with index 2 and decrypts with index 3.
+pub struct GkCrypt {
+    priv iv: [u8; 16]
+    priv aes: Aes
+    priv gmac_base: [u8; 16]
+}
+
+pub const GK_LOCAL: u8 = 2
+pub const GK_REMOTE: u8 = 3
+
+priv fn gk_material(index: u8, handshake_key: [u8; 16], secret: [u8; 32]) -> [u8; 32] {
+    let seed: [u8; 21] = [0; 21]
+    seed[0] = 1
+    seed[1] = index
+    for i in 0..16u64 { seed[3 + i] = handshake_key[i] }
+    seed[19] = 1
+    std.crypto.hmac_sha256(secret, seed)
+}
+
+pub fn GkCrypt.new(index: u8, handshake_key: [u8; 16], secret: [u8; 32]) -> GkCrypt {
+    let m = gk_material(index, handshake_key, secret)
+    let key = block_of(m)
+    let iv = block_of(m[16..32])
+    GkCrypt { iv, aes: Aes.new(key), gmac_base: gmac_key(0, key, iv) }
+}
+
+/// XORs the key stream from `key_pos` over `data`; encrypting and decrypting are the same.
+pub fn GkCrypt.apply(g: GkCrypt, key_pos: u64, mut data: [u8]) {
+    let at: u64 = 0
+    let pos = key_pos
+    while at < data.len() {
+        let stream = g.aes.encrypt(counter_add(g.iv, pos / 16))
+        let from = pos % 16
+        let n = std.num.min(16 - from, data.len() - at)
+        for i in 0..n { data[at + i] = data[at + i] ^ stream[from + i] }
+        at += n
+        pos += n
+    }
+}
+
+pub fn GkCrypt.gmac(g: GkCrypt, key_pos: u64, data: [u8]) -> [u8; 4] {
+    let index = (if key_pos > 0 { key_pos - 1 } else { 0 }) / GMAC_REFRESH_BYTES
+    let key = if index == 0 { g.gmac_base } else { gmac_key(index, g.gmac_base, g.iv) }
+    gmac4(key, counter_add(g.iv, key_pos / 16), data)
+}
+
+/// Packets carry the low 32 bits of the position; this restores the rest from recent history.
+@derive(Copy)
+pub struct KeyState { priv previous: u64 = 0 }
+
+pub fn KeyState.expand(mut k: KeyState, low: u32, commit: bool) -> u64 {
+    let before = (k.previous & 0xFFFFFFFF).to_u32()
+    let high = k.previous >> 32
+    if seq32_after(low, before) && low < before {
+        high += 1
+    } else if seq32_after(before, low) && low > before && high > 0 {
+        high -= 1
+    }
+    let pos = (high << 32) | low.to_u64()
+    if commit { k.previous = pos }
+    pos
+}
+
+/// Serial number comparison (RFC 1982): `a` comes after `b`, allowing for wraparound.
+@overflow(wrap)
+pub fn seq32_after(a: u32, b: u32) -> bool { a != b && a - b < 0x80000000 }
+
+@overflow(wrap)
+pub fn seq16_after(a: u16, b: u16) -> bool { a != b && a - b < 0x8000 }

@@ -1,0 +1,8 @@
+/// PS5 Remote Play client protocol, ported from chiaki-ng.
+Package {
+    name: "rp"
+    deps: [
+        Dep { name: "pad" }
+        Dep { name: "proto", source: .Blood }
+    ]
+}

@@ -1,0 +1,437 @@
+/// Takion, the UDP transport of the stream: a handshake like SCTP's, reliable messages, and media packets.
+/// This is a state machine without I/O: give it datagrams and the time, and collect what it wants sent.
+namespace rp
+
+pub const PACKET_CONTROL: u8 = 0
+pub const PACKET_FEEDBACK_HISTORY: u8 = 1
+pub const PACKET_VIDEO: u8 = 2
+pub const PACKET_AUDIO: u8 = 3
+pub const PACKET_CONGESTION: u8 = 5
+pub const PACKET_FEEDBACK_STATE: u8 = 6
+
+priv const CHUNK_DATA: u8 = 0
+priv const CHUNK_INIT: u8 = 1
+priv const CHUNK_INIT_ACK: u8 = 2
+priv const CHUNK_DATA_ACK: u8 = 3
+priv const CHUNK_COOKIE: u8 = 10
+priv const CHUNK_COOKIE_ACK: u8 = 11
+
+priv const RECEIVE_WINDOW: u32 = 0x19000
+priv const STREAMS: u16 = 0x64
+priv const HANDSHAKE_WAIT_MS: u64 = 5000
+priv const HANDSHAKE_TRIES: u64 = 3
+priv const RESEND_AFTER_MS: u64 = 200
+priv const RESEND_TRIES: u64 = 25
+priv const VIDEO_WAIT_MS: u64 = 16
+priv const POSTPONED_MAX: u64 = 32
+
+/// Where a packet type keeps its MAC and its key position.
+priv fn seal_offsets(kind: u8) -> Option<(u64, u64)> {
+    match kind {
+        0 => .Some((5, 9))
+        2 | 3 => .Some((10, 14))
+        5 => .Some((7, 11))
+        _ => .None
+    }
+}
+
+/// The MAC covers the packet with its MAC field, and for some types its position, read as zero.
+priv fn packet_mac(g: GkCrypt, packet: [u8], key_pos: u64) -> Option<[u8; 4]> {
+    let kind = packet[0] & 0xF
+    let (mac_at, pos_at) = seal_offsets(kind)?
+    if packet.len() < pos_at + 4 { return .None }
+    let clean = packet.to_vec()
+    for i in 0..4u64 {
+        clean[mac_at + i] = 0
+        if kind == PACKET_CONTROL || kind == PACKET_CONGESTION { clean[pos_at + i] = 0 }
+    }
+    .Some(g.gmac(key_pos, clean))
+}
+
+@derive(Copy, Eq, Show)
+pub enum Link { Idle, WaitInitAck, WaitCookieAck, Open, Failed }
+
+/// A video or audio packet, its payload already decrypted.
+pub struct MediaPacket {
+    pub video: bool
+    pub haptics: bool
+    pub number: u16
+    pub frame: u16
+    pub unit: u16
+    /// Units in the frame, parity units included.
+    pub units: u16
+    pub parity: u16
+    /// Which of the announced resolutions this frame uses.
+    pub profile: u8
+    pub key_pos: u64
+    pub arrived_ms: u64
+    pub data: Vec<u8>
+}
+
+/// Reads a version 12 media packet. The payload stays encrypted.
+pub fn parse_media(d: [u8], mut keys: KeyState) -> Option<MediaPacket> {
+    let r = std.bytes.Reader.new(d)
+    let head = r.u8()?
+    let video = (head & 0xF) == PACKET_VIDEO
+    if !video && (head & 0xF) != PACKET_AUDIO { return .None }
+    let number = r.u16_be()?
+    let frame = r.u16_be()?
+    let layout = r.u32_be()?
+    // Codec and MAC.
+    r.skip(5)?
+    let low = r.u32_be()?
+    let p = MediaPacket { video, haptics: false, number, frame, unit: 0, units: 0, parity: 0, profile: 0, key_pos: 0, arrived_ms: 0, data: [] }
+    if video {
+        p.unit = (layout >> 21).to_u16()
+        p.units = ((layout >> 10) & 0x7FF).to_u16() + 1
+        p.parity = (layout & 0x3FF).to_u16()
+        r.skip(2)?
+        p.profile = r.u8()? >> 5
+    } else {
+        p.unit = (layout >> 24).to_u16()
+        p.units = ((layout >> 16) & 0xFF).to_u16() + 1
+        // Low half: parity count in the first byte, unit size in the second.
+        p.parity = (layout & 0xFFFF).to_u16()
+        r.skip(1)?
+    }
+    if (head & 0x10) != 0 { r.skip(3)? }
+    if !video { p.haptics = r.u8()? == 2 }
+    if r.remaining() == 0 { return .None }
+    p.key_pos = keys.expand(low, true)
+    p.data = r.take(r.remaining())?.to_vec()
+    .Some(p)
+}
+
+priv struct Unacked { number: u32, packet: Vec<u8>, sent_ms: u64, tries: u64 }
+
+/// A message from the console: its type (0 is protobuf) and content.
+pub struct Received { pub kind: u8, pub data: Vec<u8> }
+
+pub struct Takion {
+    pub link: Link
+    /// Datagrams waiting to be sent, in order.
+    pub outbox: Vec<Vec<u8>>
+    pub messages: Vec<Received>
+    pub media: Vec<MediaPacket>
+    /// Packets dropped because their MAC was wrong.
+    pub forged: u64
+    priv tag: u32
+    priv remote_tag: u32
+    priv cookie: Vec<u8>
+    priv tries: u64
+    priv retry_at: u64
+    priv next_number: u32
+    priv unacked: Vec<Unacked>
+    priv incoming: Reorder<Vec<u8>>
+    priv local: Option<GkCrypt>
+    priv remote: Option<GkCrypt>
+    priv local_pos: u64
+    priv keys: KeyState
+    /// Media that arrived before the keys were agreed on.
+    priv postponed: Vec<Vec<u8>>
+    priv video: Reorder<MediaPacket>
+    priv video_started: bool
+    priv ack_due: bool
+}
+
+pub fn Takion.new(tag: u32) -> Takion requires tag != 0 {
+    Takion {
+        link: .Idle
+        outbox: []
+        messages: []
+        media: []
+        forged: 0
+        tag
+        remote_tag: 0
+        cookie: []
+        tries: 0
+        retry_at: 0
+        next_number: tag
+        unacked: []
+        incoming: Reorder.new<Vec<u8>>(0, 32, 16, false)
+        local: .None
+        remote: .None
+        local_pos: 0
+        keys: KeyState {}
+        postponed: []
+        video: Reorder.new<MediaPacket>(0, 16, 64, true)
+        video_started: false
+        ack_due: false
+    }
+}
+
+priv fn control_packet(tag: u32, key_pos: u64, chunk: u8, flags: u8, payload: [u8]) -> Vec<u8> {
+    let p = Vec.with_capacity<u8>(17 + payload.len())
+    p.push(PACKET_CONTROL)
+    p.push_u32_be(tag)
+    p.push_u32_be(0)
+    p.push_u32_be((key_pos & 0xFFFFFFFF).to_u32())
+    p.push(chunk)
+    p.push(flags)
+    p.push_u16_be((payload.len() + 4).to_u16())
+    p.push_bytes(payload)
+    p
+}
+
+/// Claims `size` bytes of the outgoing key stream. The odd rounding is what the console expects.
+priv fn Takion.claim(mut t: Takion, size: u64) -> u64 {
+    if t.local is .None { return 0 }
+    let at = t.local_pos
+    t.local_pos = at + size + size % 16
+    at
+}
+
+priv fn Takion.seal(t: Takion, mut packet: Vec<u8>, key_pos: u64) {
+    if t.local is .Some(g) {
+        if packet_mac(g, packet, key_pos) is .Some(mac) && seal_offsets(packet[0] & 0xF) is .Some(at) {
+            for i in 0..4u64 { packet[at.0 + i] = mac[i] }
+        }
+    }
+}
+
+priv fn Takion.send_init(mut t: Takion, now_ms: u64) {
+    let p: Vec<u8> = []
+    p.push_u32_be(t.tag)
+    p.push_u32_be(RECEIVE_WINDOW)
+    p.push_u16_be(STREAMS)
+    p.push_u16_be(STREAMS)
+    p.push_u32_be(t.next_number)
+    t.outbox.push(control_packet(0, 0, CHUNK_INIT, 0, p))
+    t.retry_at = now_ms + HANDSHAKE_WAIT_MS
+    t.tries += 1
+}
+
+priv fn Takion.send_cookie(mut t: Takion, now_ms: u64) {
+    t.outbox.push(control_packet(t.remote_tag, 0, CHUNK_COOKIE, 0, t.cookie))
+    t.retry_at = now_ms + HANDSHAKE_WAIT_MS
+    t.tries += 1
+}
+
+pub fn Takion.connect(mut t: Takion, now_ms: u64) {
+    t.link = .WaitInitAck
+    t.tries = 0
+    t.send_init(now_ms)
+}
+
+/// Sends a reliable message. `first` is false for the later pieces of one that was split.
+pub fn Takion.send_piece(mut t: Takion, flags: u8, channel: u16, data: [u8], first: bool, now_ms: u64) -> u32 {
+    let number = t.next_number
+    t.next_number = next_number(number, 32)
+    let key_pos = t.claim(data.len())
+    let p = Vec.with_capacity<u8>(9 + data.len())
+    p.push_u32_be(number)
+    p.push_u16_be(channel)
+    p.push_u16_be(0)
+    if first { p.push(0) }
+    p.push_bytes(data)
+    let packet = control_packet(t.remote_tag, key_pos, CHUNK_DATA, flags, p)
+    t.seal(mut packet, key_pos)
+    t.outbox.push(packet.clone())
+    t.unacked.push(Unacked { number, packet, sent_ms: now_ms, tries: 0 })
+    number
+}
+
+pub fn Takion.send(mut t: Takion, channel: u16, data: [u8], now_ms: u64) -> u32 {
+    t.send_piece(1, channel, data, true, now_ms)
+}
+
+/// Splits a message that would not fit the network's packet size.
+pub fn Takion.send_split(mut t: Takion, channel: u16, data: [u8], mtu: u64, now_ms: u64) requires mtu > 100 {
+    let room = mtu - 50
+    let at: u64 = 0
+    let first = true
+    while at < data.len() {
+        let most = if first { room - 26 } else { room - 25 }
+        let end = std.num.min(data.len(), at + most)
+        let _ = t.send_piece(if end == data.len() { 1 } else { 0 }, channel, data[at..end], first, now_ms)
+        at = end
+        first = false
+    }
+}
+
+pub fn Takion.is_acked(t: Takion, number: u32) -> bool {
+    for u in t.unacked { if u.number == number { return false } }
+    true
+}
+
+/// Acknowledges what arrived. Call after handling `messages`: the acknowledgement of the key exchange
+/// must already be sealed with the new key.
+pub fn Takion.acknowledge(mut t: Takion) {
+    if !t.ack_due { return }
+    t.ack_due = false
+    let number = previous_number(t.incoming.begin)
+    let key_pos = t.claim(29)
+    let p: Vec<u8> = []
+    p.push_u32_be(number)
+    p.push_u32_be(RECEIVE_WINDOW)
+    p.push_u32_be(0)
+    let packet = control_packet(t.remote_tag, key_pos, CHUNK_DATA_ACK, 0, p)
+    t.seal(mut packet, key_pos)
+    t.outbox.push(packet)
+}
+
+/// Reports how many media packets arrived and how many were lost since the last report.
+pub fn Takion.send_congestion(mut t: Takion, received: u16, lost: u16) {
+    let key_pos = t.claim(15)
+    let p: Vec<u8> = [PACKET_CONGESTION, 0, 0]
+    p.push_u16_be(received)
+    p.push_u16_be(lost)
+    p.push_u32_be(0)
+    p.push_u32_be((key_pos & 0xFFFFFFFF).to_u32())
+    t.seal(mut p, key_pos)
+    t.outbox.push(p)
+}
+
+/// Sends controller input; needs the encrypted stream.
+pub fn Takion.send_input(mut t: Takion, i: InputPacket) {
+    let key_pos = t.claim(i.payload.len() + 16)
+    let body = i.payload.clone()
+    if t.local is .Some(g) {
+        g.apply(key_pos + 16, mut body)
+        let p: Vec<u8> = [if i.history { PACKET_FEEDBACK_HISTORY } else { PACKET_FEEDBACK_STATE }]
+        p.push_u16_be(i.number)
+        p.push(if i.events > 0 { i.events - 1 } else { 0 })
+        p.push_u32_be((key_pos & 0xFFFFFFFF).to_u32())
+        p.push_u32_be(0)
+        p.push_bytes(body)
+        let mac = g.gmac(key_pos, p)
+        for n in 0..4u64 { p[8 + n] = mac[n] }
+        t.outbox.push(p)
+    }
+}
+
+/// Switches encryption on, then handles the media that arrived too early to be read.
+pub fn Takion.encrypt(mut t: Takion, handshake_key: [u8; 16], secret: [u8; 32], now_ms: u64) {
+    t.local = .Some(GkCrypt.new(GK_LOCAL, handshake_key, secret))
+    t.remote = .Some(GkCrypt.new(GK_REMOTE, handshake_key, secret))
+    let early = std.mem.take(mut t.postponed)
+    for p in move early { t.receive(p, now_ms) }
+}
+
+priv fn Takion.authentic(mut t: Takion, d: [u8]) -> bool {
+    if t.remote is .Some(g) {
+        let offsets = seal_offsets(d[0] & 0xF)
+        if offsets is .Some(at) && d.len() >= at.1 + 4 {
+            let key_pos = t.keys.expand(word_at(d, at.1), false)
+            if packet_mac(g, d, key_pos) is .Some(mac) && std.crypto.ct_eq(mac, d[at.0..at.0 + 4]) {
+                let _ = t.keys.expand(word_at(d, at.1), true)
+                return true
+            }
+        }
+        return false
+    }
+    true
+}
+
+pub fn Takion.receive(mut t: Takion, d: [u8], now_ms: u64) {
+    if d.len() == 0 { return }
+    if !t.authentic(d) { t.forged += 1; return }
+    match d[0] & 0xF {
+        0 => { t.receive_control(d, now_ms) }
+        2 | 3 => {
+            if t.remote is .None {
+                if t.postponed.len() < POSTPONED_MAX { t.postponed.push(d.to_vec()) }
+            } else { t.receive_media(d, now_ms) }
+        }
+        _ => {}
+    }
+}
+
+priv fn Takion.receive_control(mut t: Takion, d: [u8], now_ms: u64) {
+    if d.len() < 17 || word_at(d, 1) != t.tag { return }
+    let size = (d[15].to_u64() << 8) | d[16].to_u64()
+    if d.len() != size + 13 || size < 4 { return }
+    let body = d[17..d.len()]
+    match (t.link, d[13]) {
+        (.WaitInitAck, CHUNK_INIT_ACK) => {
+            if body.len() < 0x30 { return }
+            let tag = word_at(body, 0)
+            let streams = word_at(body, 8)
+            // The console must offer no more streams than we take, and take all of ours.
+            if tag == 0 || (streams >> 16) == 0 || (streams >> 16) > 0x64 || (streams & 0xFFFF) < 0x64 { t.link = .Failed; return }
+            t.remote_tag = tag
+            t.incoming.begin = tag
+            t.cookie = body[16..48].to_vec()
+            t.link = .WaitCookieAck
+            t.tries = 0
+            t.send_cookie(now_ms)
+        }
+        (.WaitCookieAck, CHUNK_COOKIE_ACK) => { t.link = .Open }
+        (.Open, CHUNK_DATA) | (.WaitCookieAck, CHUNK_DATA) => { t.receive_data(body) }
+        (.Open, CHUNK_DATA_ACK) => {
+            if body.len() < 12 { return }
+            let upto = word_at(body, 0)
+            t.unacked.retain { u => seq32_after(u.number, upto) }
+        }
+        _ => {}
+    }
+}
+
+priv fn Takion.receive_data(mut t: Takion, body: [u8]) {
+    if body.len() < 9 { return }
+    let number = word_at(body, 0)
+    let _ = t.incoming.push(number, body.to_vec())
+    let progress = false
+    while t.incoming.pull() is .Some(m) {
+        progress = true
+        t.messages.push(Received { kind: m[8], data: m[9..m.len()].to_vec() })
+    }
+    // Repeats are acknowledged again, in case our first acknowledgement was lost.
+    if progress || seq32_after(t.incoming.begin, number) { t.ack_due = true }
+}
+
+@overflow(wrap)
+priv fn previous_number(n: u32) -> u32 { n - 1 }
+
+priv fn Takion.decrypt(t: Takion, mut p: MediaPacket) {
+    if t.remote is .Some(g) { g.apply(p.key_pos + 16, mut p.data) }
+}
+
+@overflow(wrap)
+priv fn first_unit_number(p: MediaPacket) -> u32 { (p.number - p.unit).to_u32() }
+
+priv fn Takion.receive_media(mut t: Takion, d: [u8], now_ms: u64) {
+    if parse_media(d, mut t.keys) is .Some(p) {
+        t.decrypt(mut p)
+        p.arrived_ms = now_ms
+        if !p.video { t.media.push(p); return }
+        if !t.video_started {
+            t.video_started = true
+            t.video.begin = first_unit_number(p)
+        }
+        let number = p.number.to_u32()
+        let _ = t.video.push(number, p)
+        t.release_video(now_ms)
+    }
+}
+
+/// Hands over video packets in order, going on without the missing ones once a later one has waited a while.
+priv fn Takion.release_video(mut t: Takion, now_ms: u64) {
+    loop {
+        while t.video.pull() is .Some(p) { t.media.push(p) }
+        if t.video.items.front() is .Some(x) && now_ms - x.item.arrived_ms > VIDEO_WAIT_MS { t.video.skip_gap() } else { break }
+    }
+}
+
+/// Call every few milliseconds: resends what was not acknowledged and gives up on what never came.
+pub fn Takion.tick(mut t: Takion, now_ms: u64) {
+    if t.link == .WaitInitAck || t.link == .WaitCookieAck {
+        if now_ms >= t.retry_at {
+            if t.tries >= HANDSHAKE_TRIES { t.link = .Failed }
+            else if t.link == .WaitInitAck { t.send_init(now_ms) }
+            else { t.send_cookie(now_ms) }
+        }
+        return
+    }
+    if t.unacked.len() > 0 {
+        for i in 0..t.unacked.len() {
+            if now_ms - t.unacked[i].sent_ms > RESEND_AFTER_MS {
+                t.unacked[i].sent_ms = now_ms
+                t.unacked[i].tries += 1
+                if t.unacked[i].tries <= RESEND_TRIES { t.outbox.push(t.unacked[i].packet.clone()) }
+            }
+        }
+        t.unacked.retain { u => u.tries <= RESEND_TRIES }
+    }
+    t.release_video(now_ms)
+}

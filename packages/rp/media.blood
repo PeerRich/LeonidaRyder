@@ -1,0 +1,236 @@
+/// Turns media packets into whole video frames and audio frames.
+namespace rp
+
+/// What the decoder gets. A header (parameter sets) comes first and again whenever the resolution changes.
+pub struct VideoSample { pub header: bool, pub data: Vec<u8> }
+
+pub struct Resolution { pub width: u32, pub height: u32, pub header: Vec<u8> }
+
+priv const UNITS_MAX: u64 = 512
+priv const IDR_RETRY_MS: u64 = 1000
+priv const REFERENCES: u64 = 16
+
+/// The units of the frame being received, spaced `stride` apart.
+priv struct FrameBuffer {
+    priv buf: Vec<u8> = []
+    priv size: u64 = 0
+    priv stride: u64 = 0
+    priv sizes: Vec<u64> = []
+    priv sources: u64 = 0
+    priv parity: u64 = 0
+    priv sources_got: u64 = 0
+    priv parity_got: u64 = 0
+}
+
+/// Every data unit starts with how much shorter it is than the longest one.
+priv fn FrameBuffer.start(mut f: FrameBuffer, p: MediaPacket) -> bool {
+    f.sources = 0
+    f.sources_got = 0
+    f.parity_got = 0
+    let units = p.units.to_u64()
+    let parity = p.parity.to_u64()
+    if parity >= units || units > UNITS_MAX || p.data.len() < 2 { return false }
+    f.sources = units - parity
+    f.parity = parity
+    f.size = p.data.len()
+    if p.unit.to_u64() < f.sources { f.size += (p.data[0].to_u64() << 8) | p.data[1].to_u64() }
+    // No unit is larger than a UDP packet.
+    if f.size > 2048 { f.sources = 0; return false }
+    f.stride = f.size
+    f.sizes = Vec.filled<u64>(units, 0)
+    f.buf = Vec.filled<u8>(units * f.stride, 0)
+    true
+}
+
+priv fn FrameBuffer.put(mut f: FrameBuffer, p: MediaPacket) {
+    let at = p.unit.to_u64()
+    let n = p.data.len()
+    if f.sources == 0 || at >= f.sizes.len() || n == 0 || n > f.size || f.sizes[at] != 0 { return }
+    f.sizes[at] = n
+    for i in 0..n { f.buf[at * f.stride + i] = p.data[i] }
+    if at < f.sources { f.sources_got += 1 } else { f.parity_got += 1 }
+}
+
+priv fn FrameBuffer.ready(f: FrameBuffer) -> bool { f.sources > 0 && f.sources_got + f.parity_got >= f.sources }
+
+/// The finished frame, `.None` if too much of it is missing.
+priv fn FrameBuffer.finish(mut f: FrameBuffer, g: Galois) -> Option<Vec<u8>> {
+    if !f.ready() { return .None }
+    if f.sources_got < f.sources {
+        let present: Vec<bool> = [n > 0 for n in f.sizes]
+        if !g.restore(mut f.buf, f.stride, f.size, f.sources, f.parity, present) { return .None }
+        for i in 0..f.sources {
+            let short = (f.buf[i * f.stride].to_u64() << 8) | f.buf[i * f.stride + 1].to_u64()
+            if short + 2 > f.size { return .None }
+            f.sizes[i] = f.size - short
+        }
+    }
+    let out = Vec.with_capacity<u8>(f.sources * f.size)
+    for i in 0..f.sources {
+        if f.sizes[i] > 2 { out.push_bytes(f.buf.view_of()[i * f.stride + 2..i * f.stride + f.sizes[i]]) }
+    }
+    .Some(out)
+}
+
+pub struct Video {
+    pub samples: Vec<VideoSample>
+    /// Ranges of frames to report as broken.
+    pub corrupt: Vec<(u16, u16)>
+    /// Asks the console for a frame that stands on its own.
+    pub want_idr: bool
+    pub received: u64
+    pub lost: u64
+    pub frames_lost: u64
+    priv resolutions: Vec<Resolution>
+    priv resolution: Option<u8>
+    priv bits: Bitstream
+    priv galois: Galois
+    priv frame: FrameBuffer
+    priv current: Option<u16>
+    priv finished: bool
+    priv last_good: u16
+    /// Recent frames the decoder has, newest last.
+    priv references: std.VecDeque<u16>
+    priv waiting: bool
+    priv asked_ms: u64
+}
+
+pub fn Video.new(codec: Codec) -> Video {
+    Video {
+        samples: []
+        corrupt: []
+        want_idr: false
+        received: 0
+        lost: 0
+        frames_lost: 0
+        resolutions: []
+        resolution: .None
+        bits: Bitstream { codec }
+        galois: Galois.new()
+        frame: FrameBuffer {}
+        current: .None
+        finished: true
+        last_good: 0
+        references: std.VecDeque.new<u16>()
+        waiting: false
+        asked_ms: 0
+    }
+}
+
+priv fn Video.ask_idr(mut v: Video, now_ms: u64) {
+    if v.waiting && now_ms - v.asked_ms < IDR_RETRY_MS { return }
+    v.waiting = true
+    v.asked_ms = now_ms
+    v.want_idr = true
+}
+
+priv fn Video.knows(v: Video, frame: u16) -> bool {
+    for i in 0..v.references.len() { if v.references.get(i) is .Some(r) && r == frame { return true } }
+    false
+}
+
+@overflow(wrap)
+priv fn frames_back(from: u16, n: u16) -> u16 { from - n - 1 }
+
+@overflow(wrap)
+priv fn frames_between(a: u16, b: u16) -> u64 { (b - a).to_u64() + 1 }
+
+priv fn Video.finish_frame(mut v: Video, now_ms: u64) {
+    if v.finished { return }
+    let number = v.current ?? 0
+    v.finished = true
+    let whole = v.frame.finish(v.galois)
+    if whole is .Some(data) {
+        let slice = v.bits.slice(data)
+        if slice is .Some(s) {
+            if v.waiting && s.kind != .Intra {
+                v.ask_idr(now_ms)
+                return
+            }
+            v.waiting = false
+            // A frame built on one the decoder never got would only smear.
+            if s.kind == .Predicted && s.reference is .Some(back) && !v.knows(frames_back(number, back.to_u16())) {
+                v.frames_lost += 1
+                return
+            }
+        }
+        v.samples.push(VideoSample { header: false, data: data.clone() })
+        v.references.push_back(number)
+        if v.references.len() > REFERENCES { let _ = v.references.pop_front() }
+        v.last_good = number
+    } else {
+        let first = after(v.last_good)
+        v.corrupt.push((first, number))
+        v.frames_lost += frames_between(first, number)
+        v.ask_idr(now_ms)
+    }
+}
+
+pub fn Video.receive(mut v: Video, p: MediaPacket, now_ms: u64) {
+    if v.current is .Some(c) && seq16_after(c, p.frame) { return }
+    if v.resolution != .Some(p.profile) {
+        let index = p.profile.to_u64()
+        if index >= v.resolutions.len() { return }
+        v.resolution = .Some(p.profile)
+        let header = v.resolutions[index].header.clone()
+        let _ = v.bits.header(header)
+        v.samples.push(VideoSample { header: true, data: header })
+    }
+    if v.current != .Some(p.frame) {
+        let first_ever = v.current is .None
+        v.count_units()
+        v.finish_frame(now_ms)
+        let expected = after(v.last_good)
+        if seq16_after(p.frame, expected) && !(first_ever && p.frame == 1) {
+            v.corrupt.push((expected, before_number(p.frame)))
+        }
+        v.current = .Some(p.frame)
+        v.finished = !v.frame.start(p)
+    }
+    v.frame.put(p)
+    if !v.finished && (v.frame.ready() || p.unit + 1 == p.units) { v.finish_frame(now_ms) }
+}
+
+priv fn Video.count_units(mut v: Video) {
+    let got = v.frame.sources_got + v.frame.parity_got
+    v.received += got
+    if v.frame.sources > 0 { v.lost += v.frame.sources + v.frame.parity - got }
+}
+
+/// Audio frames in order, each one Opus packet. Packets repeat earlier frames in case those were lost.
+pub struct Audio {
+    pub frames: Vec<Vec<u8>>
+    priv order: Reorder<Vec<u8>>
+    priv started: bool
+}
+
+pub fn Audio.new() -> Audio {
+    Audio { frames: [], order: Reorder.new<Vec<u8>>(0, 16, 8, true), started: false }
+}
+
+/// How many later frames may arrive before a missing one is given up.
+priv const AUDIO_PATIENCE: u64 = 3
+
+@overflow(wrap)
+priv fn audio_number(frame: u16, i: u64, fresh: u64, repeats: u64) -> u32 {
+    if i < fresh { (frame + i.to_u16()).to_u32() } else { (frame - repeats.to_u16() + (i - fresh).to_u16()).to_u32() }
+}
+
+pub fn Audio.receive(mut a: Audio, p: MediaPacket) {
+    let size = (p.parity >> 8).to_u64()
+    let fresh = (p.parity & 0xF).to_u64()
+    let repeats = ((p.parity >> 4) & 0xF).to_u64()
+    if p.haptics || size == 0 || fresh + repeats != p.units.to_u64() || p.data.len() != size * (fresh + repeats) { return }
+    if !a.started {
+        a.started = true
+        a.order.begin = p.frame.to_u32()
+    }
+    for i in 0..fresh + repeats {
+        let _ = a.order.push(audio_number(p.frame, i, fresh, repeats), p.data.view_of()[i * size..(i + 1) * size].to_vec())
+    }
+    loop {
+        while a.order.pull() is .Some(f) { a.frames.push(f) }
+        if a.order.len() < AUDIO_PATIENCE { break }
+        a.order.skip_gap()
+    }
+}

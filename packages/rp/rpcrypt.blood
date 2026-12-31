@@ -1,0 +1,65 @@
+/// The cipher used while pairing, for the control connection and inside the launch request.
+/// Names follow chiaki-ng: "bright" is the AES key, "ambassador" seeds each message's IV.
+namespace rp
+
+priv const IV_KEY: [u8; 16] = b"\x46\x46\x87\xB3\x49\xCA\x8C\xE8\x59\xC5\x27\x0F\x5D\x7A\x69\xD6"
+
+@derive(Copy)
+pub struct RpCrypt {
+    priv bright: [u8; 16]
+    priv ambassador: [u8; 16]
+}
+
+/// Keys for a session with a paired console: its nonce plus the RP-Key saved when pairing.
+@overflow(wrap)
+pub fn RpCrypt.session(nonce: [u8; 16], rp_key: [u8; 16]) -> RpCrypt {
+    let a = (nonce[0] >> 3).to_u64() * 0x70
+    let b = (nonce[7] >> 3).to_u64() * 0x70
+    let c = RpCrypt { bright: [0; 16], ambassador: [0; 16] }
+    for i in 0..16u64 {
+        let n = i.to_u8()
+        c.ambassador[i] = (nonce[i] - 0x2D - n) ^ SESSION_KEYS_A[a + i]
+        c.bright[i] = (rp_key[i] + 0x18 + n) ^ nonce[i] ^ SESSION_KEYS_B[b + i]
+    }
+    c
+}
+
+/// Keys for pairing, from the eight-digit PIN on the console's screen.
+pub fn RpCrypt.pairing(ambassador: [u8; 16], key_0_offset: u64, pin: u32) -> RpCrypt
+    requires key_0_offset < 0x20
+{
+    let c = RpCrypt { bright: [0; 16], ambassador }
+    for i in 0..16u64 { c.bright[i] = REGIST_KEYS_0[i * 0x20 + key_0_offset] }
+    c.bright[12] = c.bright[12] ^ (pin >> 24).to_u8()
+    c.bright[13] = c.bright[13] ^ ((pin >> 16) & 0xFF).to_u8()
+    c.bright[14] = c.bright[14] ^ ((pin >> 8) & 0xFF).to_u8()
+    c.bright[15] = c.bright[15] ^ (pin & 0xFF).to_u8()
+    c
+}
+
+/// Hides the ambassador inside the pairing request.
+@overflow(wrap)
+pub fn aeropause(ambassador: [u8; 16], key_1_offset: u64) -> [u8; 16]
+    requires key_1_offset < 0x20
+{
+    let out: [u8; 16] = [0; 16]
+    for i in 0..16u64 {
+        out[i] = (ambassador[i] ^ REGIST_KEYS_1[i * 0x20 + key_1_offset]) - 0x2D + i.to_u8()
+    }
+    out
+}
+
+pub fn RpCrypt.iv(c: RpCrypt, counter: u64) -> [u8; 16] {
+    let seed: [u8; 24] = [0; 24]
+    for i in 0..16u64 { seed[i] = c.ambassador[i] }
+    for i in 0..8u64 { seed[16 + i] = ((counter >> (56 - 8 * i)) & 0xFF).to_u8() }
+    block_of(std.crypto.hmac_sha256(IV_KEY, seed))
+}
+
+pub fn RpCrypt.encrypt(c: RpCrypt, counter: u64, mut data: [u8]) {
+    cfb(c.bright, c.iv(counter), mut data, true)
+}
+
+pub fn RpCrypt.decrypt(c: RpCrypt, counter: u64, mut data: [u8]) {
+    cfb(c.bright, c.iv(counter), mut data, false)
+}

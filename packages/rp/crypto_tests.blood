@@ -1,0 +1,106 @@
+namespace rp
+
+test "AES-128: FIPS-197 example" {
+    let aes = Aes.new(b"\x2B\x7E\x15\x16\x28\xAE\xD2\xA6\xAB\xF7\x15\x88\x09\xCF\x4F\x3C")
+    let out = aes.encrypt(b"\x32\x43\xF6\xA8\x88\x5A\x30\x8D\x31\x31\x98\xA2\xE0\x37\x07\x34")
+    assert out == b"\x39\x25\x84\x1D\x02\xDC\x09\xFB\xDC\x11\x85\x97\x19\x6A\x0B\x32"
+}
+
+test "ECDH: public key, signature and secret in both directions" {
+    let pk = public_key(T_ECDH_LOCAL_PRIVATE_KEY)
+    assert pk == T_ECDH_LOCAL_PUBLIC_KEY
+    assert std.crypto.hmac_sha256(T_ECDH_HANDSHAKE_KEY, pk) == T_ECDH_LOCAL_PUBLIC_KEY_SIG
+    assert shared_secret(T_ECDH_LOCAL_PRIVATE_KEY, T_ECDH_REMOTE_PUBLIC_KEY) == .Some(T_ECDH_SECRET)
+}
+
+test "ECDH: small and extreme scalars" {
+    let one: [u8; 32] = [0; 32]
+    one[31] = 1
+    let g = public_key(one)
+    assert g[1] == 0x79 && g[2] == 0xBE && g[33] == 0x48 && g[64] == 0xB8
+    // N - 1 gives the negated generator: same x, other y
+    let last: [u8; 32] = [0; 32]
+    put_limbs(mut last, 0, sub_raw(N, ONE).0)
+    let minus = public_key(last)
+    assert minus[0..33] == g[0..33] && minus[33..65] != g[33..65]
+    assert !valid_private_key([0; 32]) && !valid_private_key([0xFF; 32])
+}
+
+test "ECDH: points off the curve are refused" {
+    let bad = T_ECDH_REMOTE_PUBLIC_KEY
+    bad[64] = bad[64] ^ 1
+    assert shared_secret(T_ECDH_LOCAL_PRIVATE_KEY, bad) is .None
+    assert shared_secret(T_ECDH_LOCAL_PRIVATE_KEY, T_ECDH_REMOTE_PUBLIC_KEY[0..64]) is .None
+}
+
+test "key stream matches, below and above 4 GiB" {
+    let g = GkCrypt.new(42, T_KEY_STREAM_HANDSHAKE_KEY, T_KEY_STREAM_ECDH_SECRET)
+    assert g.iv == T_KEY_STREAM_GKCRYPT_IV
+    let low: [u8; 32] = [0; 32]
+    g.apply(0x30, mut low)
+    assert low == T_KEY_STREAM_KEY_STREAM
+    let high: [u8; 32] = [0; 32]
+    g.apply(0x100000420, mut high)
+    assert high == T_KEY_STREAM_KEY_STREAM_HIGH
+}
+
+test "encrypting from an unaligned position, and back" {
+    let g = GkCrypt.new(42, T_ENDECRYPT_HANDSHAKE_KEY, T_ENDECRYPT_ECDH_SECRET)
+    let b = T_ENDECRYPT_CLEAR_DATA
+    g.apply(0x11, mut b)
+    assert b == T_ENDECRYPT_ENC_DATA
+    g.apply(0x11, mut b)
+    assert b == T_ENDECRYPT_CLEAR_DATA
+    g.apply(0x100000420, mut b)
+    assert b == T_ENDECRYPT_ENC_DATA_HIGH
+}
+
+test "GMAC matches for all upstream vectors" {
+    let iv = T_GMAC_GKCRYPT_IV
+    assert gmac4(T_GMAC_GKCRYPT_KEY, counter_add(iv, 0x69A0 / 16), T_GMAC_BUF) == T_GMAC_GMAC_EXPECTED
+    let iv2 = T_GMAC_SPLIT_GKCRYPT_IV
+    assert gmac4(T_GMAC_SPLIT_GKCRYPT_KEY, counter_add(iv2, 0xADF0 / 16), T_GMAC_SPLIT_BUF) == T_GMAC_SPLIT_GMAC_EXPECTED
+    assert gmac_key(1, T_GEN_GMAC_KEY_KEY_INITIAL, T_GEN_GMAC_KEY_IV) == T_GEN_GMAC_KEY_KEY_RESULT
+    // The position sits exactly on a key change.
+    let g = GkCrypt.new(3, T_GMAC_MULTIPLE_OF_KEY_REFRESH_HANDSHAKE_KEY, T_GMAC_MULTIPLE_OF_KEY_REFRESH_ECDH_SECRET)
+    assert g.gmac(0x6B1DE0, T_GMAC_MULTIPLE_OF_KEY_REFRESH_DATA) == T_GMAC_MULTIPLE_OF_KEY_REFRESH_GMAC_EXPECTED
+}
+
+test "GMAC above 4 GiB, where upstream derives later keys from a zeroed base" {
+    // The upstream test fills only the current key, so the next one comes from an all-zero base.
+    let pos: u64 = 0x100000420
+    let index = (pos - 1) / GMAC_REFRESH_BYTES
+    let key = gmac_key(index, [0; 16], T_GMAC_GKCRYPT_IV)
+    assert gmac4(key, counter_add(T_GMAC_GKCRYPT_IV, pos / 16), T_GMAC_BUF) == T_GMAC_GMAC_EXPECTED_HIGH
+}
+
+test "32-bit positions extend across wraparound" {
+    let k = KeyState {}
+    let steps: [(u32, u64); 8] = [
+        (0, 0), (0x1337, 0x1337), (0xFFFF0000, 0xFFFF0000), (0x1337, 0x100001337),
+        (0xFFFF1337, 0xFFFF1337), (0x50000000, 0x150000000), (0xB0000000, 0x1B0000000), (0, 0x200000000),
+    ]
+    for s in steps { assert k.expand(s.0, true) == s.1 }
+    let fresh = KeyState {}
+    for s in steps { assert fresh.expand(s.0, false) == s.0.to_u64() }
+}
+
+test "pairing keys: PIN, IV and ambassador" {
+    let amb: [u8; 16] = b"\xDC\xA1\xC8\x4D\xFE\x50\xD6\x57\x22\xDA\x09\x65\x42\x31\xE7\xC2"
+    let c = RpCrypt.pairing(amb, 0x1E, 78703893)
+    assert c.bright == b"\xE2\x9D\x64\x4C\x14\x1B\x9D\x61\x74\x31\xA5\x6D\x34\xCF\xC1\x7F"
+    let amb2: [u8; 16] = b"\x3E\x7E\x7A\x82\x59\x73\xAD\xAB\x2F\x69\x43\x46\xBD\x44\xDA\xB5"
+    let iv = RpCrypt.pairing(amb2, 0, 0).iv(0)
+    assert iv == b"\x90\x44\x40\x82\x73\xF8\x04\x4D\xCA\x76\x7B\x5A\x16\x39\x4D\x64"
+}
+
+test "control cipher round-trips every length" {
+    let c = RpCrypt.session(T_KEY_STREAM_HANDSHAKE_KEY, T_ENDECRYPT_HANDSHAKE_KEY)
+    for n in 0..50u64 {
+        let v: Vec<u8> = [i.to_u8() for i in 0..n]
+        c.encrypt(7, mut v)
+        if n > 4 { assert v[0] != 0 || v[1] != 1 || v[2] != 2 || v[3] != 3 }
+        c.decrypt(7, mut v)
+        for i in 0..n { assert v[i] == i.to_u8() }
+    }
+}

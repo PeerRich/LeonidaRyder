@@ -1,0 +1,222 @@
+/// The stream connection: agrees on keys, asks for the stream, then carries video, audio and input.
+/// Like `Takion` it does no I/O itself.
+namespace rp
+
+pub const STREAM_PORT: u16 = 9296
+priv const PROTOCOL_VERSION: u32 = 12
+priv const ANSWER_WAIT_MS: u64 = 5000
+priv const HEARTBEAT_MS: u64 = 1000
+priv const CONGESTION_MS: u64 = 200
+/// Upstream never admits to more loss than this, or the console lowers the picture quality for good.
+priv const REPORTED_LOSS_PERCENT: u64 = 5
+
+@derive(Copy, Eq, Show)
+pub enum StreamState { Connecting, WaitBang, WaitInfo, Live, Ended }
+
+pub struct StreamConfig {
+    pub video: VideoProfile
+    pub session_id: str
+    pub crypt: RpCrypt
+    /// Fresh random values for each stream.
+    pub private_key: [u8; 32]
+    pub handshake_key: [u8; 16]
+    pub tag: u32
+    pub mtu: u32 = 1454
+    pub rtt_ms: u32 = 1
+}
+
+@derive(Copy, Eq, Show)
+pub struct AudioFormat { pub channels: u32, pub bits: u32, pub rate: u32, pub frame_size: u32 }
+
+pub struct Stream {
+    pub state: StreamState
+    /// Why the stream ended, for people to read.
+    pub reason: str
+    pub video: Video
+    pub audio: Audio
+    pub audio_format: Option<AudioFormat>
+    pub takion: Takion
+    priv config: StreamConfig
+    priv input: InputSender
+    priv early_info: Vec<u8>
+    priv deadline: u64
+    priv heartbeat_at: u64
+    priv congestion_at: u64
+}
+
+pub fn Stream.new(move config: StreamConfig, now_ms: u64) -> Stream
+    requires config.tag != 0 && valid_private_key(config.private_key)
+{
+    let s = Stream {
+        state: .Connecting
+        reason: ""
+        video: Video.new(config.video.codec)
+        audio: Audio.new()
+        audio_format: .None
+        takion: Takion.new(config.tag)
+        config
+        input: InputSender {}
+        early_info: []
+        deadline: 0
+        heartbeat_at: 0
+        congestion_at: now_ms + CONGESTION_MS
+    }
+    s.takion.connect(now_ms)
+    s
+}
+
+priv fn Stream.end(mut s: Stream, reason: str) {
+    if s.state == .Ended { return }
+    s.state = .Ended
+    s.reason = reason.clone()
+}
+
+/// The launch request, scrambled with the session's key stream and without its terminating zero lost.
+priv fn Stream.sealed_launch_spec(s: Stream) -> str {
+    let c = s.config
+    let text = launch_spec(c.video, c.mtu, c.rtt_ms, c.handshake_key)
+    let mask = Vec.filled<u8>(text.len() + 1, 0)
+    c.crypt.encrypt(0, mut mask)
+    for i in 0..text.len() { mask[i] = mask[i] ^ text.byte(i) }
+    std.enc.base64_str(mask, .Standard)
+}
+
+priv fn Stream.send_big(mut s: Stream, now_ms: u64) {
+    let key = public_key(s.config.private_key)
+    let signature = std.crypto.hmac_sha256(s.config.handshake_key, key)
+    let big = big_message(PROTOCOL_VERSION, s.config.session_id, s.sealed_launch_spec(), key, signature)
+    let mtu = s.config.mtu.to_u64()
+    s.takion.send_split(1, big, mtu, now_ms)
+    s.state = .WaitBang
+    s.deadline = now_ms + ANSWER_WAIT_MS
+}
+
+priv fn Stream.on_bang(mut s: Stream, whole: [u8], now_ms: u64) {
+    let bang = pb_bytes(whole, FIELD_BANG) ?? whole[0..0]
+    if (pb_uint(bang, 4) ?? 0) == 0 { s.end("The PS5 does not accept this protocol version."); return }
+    if (pb_uint(bang, 3) ?? 0) == 0 { s.end("The PS5 did not accept the stream key."); return }
+    let key = pb_bytes(bang, 8) ?? bang[0..0]
+    let signature = pb_bytes(bang, 9) ?? bang[0..0]
+    if !std.crypto.ct_eq(std.crypto.hmac_sha256(s.config.handshake_key, key), signature) {
+        s.end("The PS5's stream key is not signed correctly.")
+        return
+    }
+    if shared_secret(s.config.private_key, key) is .Some(secret) {
+        let handshake_key = s.config.handshake_key
+        s.takion.encrypt(handshake_key, secret, now_ms)
+        s.state = .WaitInfo
+        s.deadline = now_ms + ANSWER_WAIT_MS
+        if s.early_info.len() > 0 {
+            let info = std.mem.take(mut s.early_info)
+            s.on_info(info, now_ms)
+        }
+    } else { s.end("The PS5 sent an invalid stream key.") }
+}
+
+/// Every resolution the stream may use, with its decoder parameters.
+pub fn parse_resolutions(info: [u8]) -> Vec<Resolution> {
+    let out: Vec<Resolution> = []
+    try {
+        let r = proto.Reader.new(info, proto.Options {})?
+        while r.next(info)? is .Some(f) {
+            if f.number() != 1 { continue }
+            let d = r.bytes_view(info, f)?
+            let header = pb_bytes(d, 3) ?? d[0..0]
+            out.push(Resolution { width: (pb_uint(d, 1) ?? 0).to_u32(), height: (pb_uint(d, 2) ?? 0).to_u32(), header: header.to_vec() })
+        }
+    } catch { _ => out.clear() }
+    out
+}
+
+priv fn Stream.on_info(mut s: Stream, whole: [u8], now_ms: u64) {
+    let info = pb_bytes(whole, FIELD_STREAM_INFO) ?? whole[0..0]
+    let audio = pb_bytes(info, 2) ?? info[0..0]
+    let resolutions = parse_resolutions(info)
+    if audio.len() != 14 || resolutions.is_empty() { s.end("The PS5 described the stream in an unknown way."); return }
+    s.audio_format = .Some(AudioFormat {
+        channels: audio[0].to_u32(), bits: audio[1].to_u32(), rate: word_at(audio, 2), frame_size: word_at(audio, 6)
+    })
+    s.video.resolutions = resolutions
+    let _ = s.takion.send(9, message(MSG_STREAM_INFO_ACK), now_ms)
+    let _ = s.takion.send(1, controller_message(), now_ms)
+    let _ = s.takion.send(1, microphone_message(), now_ms)
+    s.state = .Live
+    s.heartbeat_at = now_ms + HEARTBEAT_MS
+}
+
+priv fn Stream.on_message(mut s: Stream, m: Received, now_ms: u64) {
+    // Rumble, trigger effects and light bar changes are of no use on a bike.
+    if m.kind != 0 { return }
+    let kind = message_kind(m.data) ?? 0xFFFF
+    if kind == MSG_DISCONNECT {
+        let payload = pb_bytes(m.data, FIELD_DISCONNECT) ?? m.data.view_of()[0..0]
+        let why = pb_bytes(payload, 1) ?? payload[0..0]
+        let text = std.text.from_utf8_slice(why) ?? "no reason given"
+        s.end("The PS5 ended the stream: $text")
+        return
+    }
+    match s.state {
+        .WaitBang => {
+            if kind == MSG_BANG { s.on_bang(m.data, now_ms) }
+            else if kind == MSG_STREAM_INFO && s.early_info.is_empty() { s.early_info = m.data.clone() }
+        }
+        .WaitInfo => { if kind == MSG_STREAM_INFO { s.on_info(m.data, now_ms) } }
+        _ => {}
+    }
+}
+
+/// Handles one datagram. Read `video.samples`, `audio.frames` and `takion.outbox` afterwards.
+pub fn Stream.receive(mut s: Stream, d: [u8], now_ms: u64) {
+    s.takion.receive(d, now_ms)
+    s.advance(now_ms)
+}
+
+priv fn Stream.advance(mut s: Stream, now_ms: u64) {
+    if s.takion.link == .Failed { s.end("The PS5 did not answer the stream connection.") }
+    if s.state == .Connecting && s.takion.link == .Open { s.send_big(now_ms) }
+    let messages = std.mem.take(mut s.takion.messages)
+    for m in messages { s.on_message(m, now_ms) }
+    s.takion.acknowledge()
+    // Media can overtake the message that describes it; it waits in Takion until then.
+    if s.state == .Live {
+        let media = std.mem.take(mut s.takion.media)
+        for p in media { if p.video { s.video.receive(p, now_ms) } else { s.audio.receive(p) } }
+        let corrupt = std.mem.take(mut s.video.corrupt)
+        for c in corrupt { let _ = s.takion.send(2, corrupt_frame_message(c.0, c.1), now_ms) }
+        if s.video.want_idr {
+            s.video.want_idr = false
+            let _ = s.takion.send(2, message(MSG_IDR_REQUEST), now_ms)
+        }
+    }
+}
+
+/// Call every few milliseconds with the current controller state.
+pub fn Stream.tick(mut s: Stream, now: pad.State, now_ms: u64) {
+    if s.state == .Ended { return }
+    s.takion.tick(now_ms)
+    s.advance(now_ms)
+    if (s.state == .WaitBang || s.state == .WaitInfo) && now_ms >= s.deadline {
+        s.end("The PS5 did not start the stream in time.")
+    }
+    if s.takion.link == .Open && now_ms >= s.congestion_at {
+        s.congestion_at = now_ms + CONGESTION_MS
+        let total = s.video.received + s.video.lost
+        let lost = std.num.min(s.video.lost, total * REPORTED_LOSS_PERCENT / 100)
+        s.takion.send_congestion((total - lost).to_u16(), lost.to_u16())
+        s.video.received = 0
+        s.video.lost = 0
+    }
+    if s.state == .Live {
+        if now_ms >= s.heartbeat_at {
+            s.heartbeat_at = now_ms + HEARTBEAT_MS
+            let _ = s.takion.send(1, message(MSG_HEARTBEAT), now_ms)
+        }
+        for p in s.input.update(now, now_ms) { s.takion.send_input(p) }
+    }
+}
+
+/// Says goodbye. Send what is left in the outbox before closing the socket.
+pub fn Stream.stop(mut s: Stream, now_ms: u64) {
+    if s.takion.link == .Open { let _ = s.takion.send(1, disconnect_message("Client Disconnecting"), now_ms) }
+    s.end("Stopped")
+}

@@ -1,0 +1,117 @@
+namespace rp
+
+test "error correction: every upstream case" {
+    let g = Galois.new()
+    for c in FEC_CASES {
+        let parts = c.0.split(" ")
+        let k = std.num.parse_u64(parts[0])?
+        let m = std.num.parse_u64(parts[1])?
+        let whole = std.bytes.Bytes.new()
+        let _ = whole.push_hex_decoded(c.1)?
+        let good = whole.into_vec()
+        let present = Vec.filled<bool>(k + m, true)
+        let bad = good.clone()
+        for e in parts[2].split(",") {
+            let i = std.num.parse_u64(e)?
+            present[i] = false
+            for b in 0..12u64 { bad[i * 12 + b] = 0x42 }
+        }
+        assert g.restore(mut bad, 12, 12, k, m, present)
+        for i in 0..k * 12 { assert bad[i] == good[i] }
+    }
+}
+
+test "error correction: any k of k+m units are enough, one fewer is not" {
+    let g = Galois.new()
+    let good: Vec<u8> = [((i * 37 + 11) % 251).to_u8() for i in 0..(5 + 3) * 16u64]
+    g.protect(mut good, 16, 10, 5, 3)
+    for mask in 0..256u64 {
+        let present: Vec<bool> = [((mask >> i) & 1) == 1 for i in 0..8u64]
+        let count = present.filter { p => p }.len()
+        let b = good.clone()
+        for i in 0..8u64 { if !present[i] { for j in 0..16u64 { b[i * 16 + j] = 0xEE } } }
+        let ok = g.restore(mut b, 16, 10, 5, 3, present)
+        assert ok == (count >= 5)
+        if ok { for i in 0..5u64 { for j in 0..10u64 { assert b[i * 16 + j] == good[i * 16 + j] } } }
+    }
+}
+
+test "H.264 headers and slices" {
+    let s = Bitstream { codec: .H264 }
+    assert s.header(T_BITSTREAM_PARSE_H264_HEADER) && s.counter_bits == 7
+    assert s.slice(T_BITSTREAM_PARSE_H264_SLICE_I) == .Some(Slice { kind: .Intra, reference: .None })
+    assert s.slice(T_BITSTREAM_PARSE_H264_SLICE_P) == .Some(Slice { kind: .Predicted, reference: .Some(0) })
+    assert s.slice(T_BITSTREAM_PARSE_H264_SLICE_P_REF_5) == .Some(Slice { kind: .Predicted, reference: .Some(5) })
+}
+
+test "H.265 headers and slices" {
+    let s = Bitstream { codec: .H265 }
+    assert s.header(T_BITSTREAM_PARSE_H265_HEADER) && s.counter_bits == 4
+    assert s.slice(T_BITSTREAM_PARSE_H265_SLICE_I) == .Some(Slice { kind: .Intra, reference: .None })
+    assert s.slice(T_BITSTREAM_PARSE_H265_SLICE_P) == .Some(Slice { kind: .Predicted, reference: .Some(0) })
+    assert s.slice(T_BITSTREAM_PARSE_H265_SLICE_P_REF_5) == .Some(Slice { kind: .Predicted, reference: .Some(5) })
+    let t = Bitstream { codec: .H265 }
+    assert t.header(T_BITSTREAM_ISSUE_213_HEADER)
+    assert t.slice(T_BITSTREAM_ISSUE_213_SLICE_P) == .Some(Slice { kind: .Predicted, reference: .Some(0) })
+}
+
+test "bitstream: garbage and truncation never trap" {
+    for codec in [Codec.H264, Codec.H265] {
+        for n in 0..T_BITSTREAM_PARSE_H265_HEADER.len {
+            let s = Bitstream { codec }
+            let _ = s.header(T_BITSTREAM_PARSE_H265_HEADER[0..n])
+            let _ = s.header(T_BITSTREAM_PARSE_H264_HEADER[0..std.num.min(n, 41)])
+            let _ = s.slice(T_BITSTREAM_PARSE_H264_SLICE_P[0..std.num.min(n, 32)])
+            let _ = s.slice(T_BITSTREAM_PARSE_H265_SLICE_P[0..std.num.min(n, 32)])
+        }
+    }
+}
+
+test "reorder: swaps, repeats, wraparound" {
+    let q = Reorder.new<u64>(0xFFFE, 16, 8, false)
+    assert q.push(0xFFFF, 1) && q.pull() is .None
+    assert q.push(0, 2) && !q.push(0, 9) && q.push(0xFFFE, 0)
+    assert q.pull() == .Some(0) && q.pull() == .Some(1) && q.pull() == .Some(2) && q.pull() is .None
+    assert q.begin == 1 && !q.push(0xFFFF, 7)
+    assert !q.push(9, 9) && q.push(8, 8) && q.len() == 1
+}
+
+test "reorder: a full window gives up on the oldest when asked to" {
+    let q = Reorder.new<u64>(10, 16, 4, true)
+    assert q.push(11, 11) && q.push(13, 13)
+    assert q.push(15, 15)
+    assert q.begin == 12 && q.pull() is .None
+    q.skip_gap()
+    assert q.pull() == .Some(13) && q.pull() is .None
+    // Far ahead: nothing old survives, start there.
+    assert q.push(500, 500) && q.pull() == .Some(500)
+}
+
+test "input: events in the order the console expects" {
+    let idle = pad.State {}
+    let both = input_events(idle, pad.State { l2: 255, r2: 255 })
+    assert both.len() == 2 && both[0].bytes == [0x80, 0x86, 0xFF] && both[1].bytes == [0x80, 0x87, 0xFF]
+    // A release comes before a press in the same change.
+    let swap = input_events(pad.State { buttons: pad.PS }, pad.State { buttons: pad.CROSS })
+    assert swap.len() == 2 && swap[0] == InputEvent { bytes: [0x80, 0x8E, 0], len: 2 }
+    assert swap[1] == InputEvent { bytes: [0x80, 0x88, 0xFF], len: 3 }
+    assert input_events(idle, idle).is_empty()
+}
+
+test "input: stick packet matches chiaki-ng byte for byte" {
+    let p = stick_payload(pad.State { left_x: 0x1234, left_y: -2, right_x: -32767, right_y: 32767 })
+    assert p == b"\xA0\xFF\x7F\xFF\x7F\xFF\x7F\xFF\x7F\x99\x99\xFF\x7F\xFE\xF7\xEF\x1F\x12\x34\xFF\xFE\x80\x01\x7F\xFF\x00\x00\x01"
+}
+
+test "input: taps repeat with the same number, sticks refresh every 200 ms" {
+    let s = InputSender {}
+    let first = s.update(pad.State {}, 1000)
+    assert first.len() == 1 && !first[0].history
+    let down = s.update(pad.State { buttons: pad.CROSS }, 1010)
+    assert down.len() == 1 && down[0].history && down[0].number == 0 && down[0].payload.len() == 3
+    let up = s.update(pad.State {}, 1020)
+    assert up[0].number == 1 && up[0].events == 2 && up[0].payload[2] == 0 && up[0].payload[5] == 0xFF
+    let sent: Vec<u64> = []
+    for t in 1021..1500u64 { for p in s.update(pad.State {}, t) { if p.history { assert p.number == 1; sent.push(t) } } }
+    assert sent.view_of() == [1040u64, 1070, 1120, 1220]
+}

@@ -1,0 +1,203 @@
+/// Elliptic curve Diffie-Hellman on secp256k1, which the standard library does not have.
+/// One fresh key pair is made per session. Not constant-time and not audited.
+namespace rp
+
+
+priv const P: [u64; 4] = [0xFFFFFFFEFFFFFC2F, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF]
+priv const N: [u64; 4] = [0xBFD25E8CD0364141, 0xBAAEDCE6AF48A03B, 0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF]
+priv const GX: [u64; 4] = [0x59F2815B16F81798, 0x029BFCDB2DCE28D9, 0x55A06295CE870B07, 0x79BE667EF9DCBBAC]
+priv const GY: [u64; 4] = [0x9C47D08FFB10D4B8, 0xFD17B448A6855419, 0x5DA4FBFC0E1108A8, 0x483ADA7726A3C465]
+/// 2^256 - P
+priv const FOLD_P: u64 = 0x1000003D1
+priv const ZERO: [u64; 4] = [0, 0, 0, 0]
+priv const ONE: [u64; 4] = [1, 0, 0, 0]
+
+priv fn at_least(a: [u64; 4], b: [u64; 4]) -> bool {
+    for step in 0..4u64 {
+        let i = 3 - step
+        if a[i] != b[i] { return a[i] > b[i] }
+    }
+    true
+}
+
+priv fn add_raw(a: [u64; 4], b: [u64; 4]) -> ([u64; 4], u64) {
+    let out: [u64; 4] = [0; 4]
+    let carry: u64 = 0
+    for i in 0..4u64 {
+        let (s, c) = std.u64.add_carry(a[i], b[i], carry)
+        out[i] = s
+        carry = c
+    }
+    (out, carry)
+}
+
+priv fn sub_raw(a: [u64; 4], b: [u64; 4]) -> ([u64; 4], u64) {
+    let out: [u64; 4] = [0; 4]
+    let borrow: u64 = 0
+    for i in 0..4u64 {
+        let (s, c) = std.u64.sub_borrow(a[i], b[i], borrow)
+        out[i] = s
+        borrow = c
+    }
+    (out, borrow)
+}
+
+priv fn reduced(a: [u64; 4]) -> [u64; 4] {
+    if at_least(a, P) { sub_raw(a, P).0 } else { a }
+}
+
+priv fn f_add(a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
+    let (s, carry) = add_raw(a, b)
+    if carry == 1 { add_raw(s, [FOLD_P, 0, 0, 0]).0 } else { reduced(s) }
+}
+
+priv fn f_sub(a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
+    let (s, borrow) = sub_raw(a, b)
+    if borrow == 1 { sub_raw(s, [FOLD_P, 0, 0, 0]).0 } else { s }
+}
+
+priv fn f_mul(a: [u64; 4], b: [u64; 4]) -> [u64; 4] {
+    let t: [u64; 8] = [0; 8]
+    for i in 0..4u64 {
+        let carry: u64 = 0
+        for j in 0..4u64 {
+            let w = std.u64.mul_wide(a[i], b[j])
+            let (x, c1) = std.u64.add_carry(t[i + j], w.lo, 0)
+            let (y, c2) = std.u64.add_carry(x, carry, 0)
+            t[i + j] = y
+            // The product of two limbs leaves room for both carries.
+            carry = w.hi + c1 + c2
+        }
+        t[i + 4] = carry
+    }
+    // Fold the upper half back in twice: 2^256 = FOLD_P (mod P).
+    let out: [u64; 4] = [t[0], t[1], t[2], t[3]]
+    let carry: u64 = 0
+    for i in 0..4u64 {
+        let w = std.u64.mul_wide(t[4 + i], FOLD_P)
+        let (x, c1) = std.u64.add_carry(out[i], w.lo, 0)
+        let (y, c2) = std.u64.add_carry(x, carry, 0)
+        out[i] = y
+        carry = w.hi + c1 + c2
+    }
+    let w = std.u64.mul_wide(carry, FOLD_P)
+    let (s, over) = add_raw(out, [w.lo, w.hi, 0, 0])
+    if over == 1 { reduced(add_raw(s, [FOLD_P, 0, 0, 0]).0) } else { reduced(s) }
+}
+
+/// Inverse by Fermat's little theorem: a^(P-2).
+priv fn f_inverse(a: [u64; 4]) -> [u64; 4] {
+    let e = sub_raw(P, [2, 0, 0, 0]).0
+    let out = ONE
+    for step in 0..256u64 {
+        let bit = 255 - step
+        out = f_mul(out, out)
+        if ((e[bit / 64] >> (bit % 64)) & 1) == 1 { out = f_mul(out, a) }
+    }
+    out
+}
+
+/// Jacobian coordinates; `z` = 0 is the point at infinity.
+@derive(Copy)
+priv struct Jacobian { x: [u64; 4], y: [u64; 4], z: [u64; 4] }
+
+priv fn is_zero(a: [u64; 4]) -> bool { (a[0] | a[1] | a[2] | a[3]) == 0 }
+
+priv fn double(p: Jacobian) -> Jacobian {
+    if is_zero(p.z) || is_zero(p.y) { return Jacobian { x: ONE, y: ONE, z: ZERO } }
+    let a = f_mul(p.x, p.x)
+    let b = f_mul(p.y, p.y)
+    let c = f_mul(b, b)
+    let xb = f_add(p.x, b)
+    let d = f_sub(f_sub(f_mul(xb, xb), a), c)
+    d = f_add(d, d)
+    let e = f_add(f_add(a, a), a)
+    let x = f_sub(f_mul(e, e), f_add(d, d))
+    let c2 = f_add(c, c)
+    let c4 = f_add(c2, c2)
+    let y = f_sub(f_mul(e, f_sub(d, x)), f_add(c4, c4))
+    let yz = f_mul(p.y, p.z)
+    Jacobian { x, y, z: f_add(yz, yz) }
+}
+
+priv fn add_points(p: Jacobian, q: Jacobian) -> Jacobian {
+    if is_zero(p.z) { return q }
+    if is_zero(q.z) { return p }
+    let z1 = f_mul(p.z, p.z)
+    let z2 = f_mul(q.z, q.z)
+    let u1 = f_mul(p.x, z2)
+    let u2 = f_mul(q.x, z1)
+    let s1 = f_mul(p.y, f_mul(z2, q.z))
+    let s2 = f_mul(q.y, f_mul(z1, p.z))
+    if u1 == u2 {
+        return if s1 == s2 { double(p) } else { Jacobian { x: ONE, y: ONE, z: ZERO } }
+    }
+    let h = f_sub(u2, u1)
+    let r = f_sub(s2, s1)
+    let h2 = f_mul(h, h)
+    let h3 = f_mul(h2, h)
+    let v = f_mul(u1, h2)
+    let x = f_sub(f_sub(f_mul(r, r), h3), f_add(v, v))
+    let y = f_sub(f_mul(r, f_sub(v, x)), f_mul(s1, h3))
+    Jacobian { x, y, z: f_mul(h, f_mul(p.z, q.z)) }
+}
+
+priv fn scale(k: [u64; 4], p: Jacobian) -> Jacobian {
+    let out = Jacobian { x: ONE, y: ONE, z: ZERO }
+    for step in 0..256u64 {
+        let bit = 255 - step
+        out = double(out)
+        // The sum is always computed, so the work does not depend on the key's bits.
+        let sum = add_points(out, p)
+        if ((k[bit / 64] >> (bit % 64)) & 1) == 1 { out = sum }
+    }
+    out
+}
+
+priv fn affine(p: Jacobian) -> ([u64; 4], [u64; 4]) {
+    let zi = f_inverse(p.z)
+    let zi2 = f_mul(zi, zi)
+    (f_mul(p.x, zi2), f_mul(p.y, f_mul(zi2, zi)))
+}
+
+priv fn limbs(b: [u8]) -> [u64; 4] {
+    [u64_at(b, 24), u64_at(b, 16), u64_at(b, 8), u64_at(b, 0)]
+}
+
+priv fn put_limbs(mut out: [u8], at: u64, v: [u64; 4]) {
+    for i in 0..32u64 {
+        let limb = v[3 - i / 8]
+        out[at + i] = ((limb >> (56 - 8 * (i % 8))) & 0xFF).to_u8()
+    }
+}
+
+/// A usable private key is not zero and below the group order.
+pub fn valid_private_key(k: [u8; 32]) -> bool {
+    let v = limbs(k)
+    !is_zero(v) && !at_least(v, N)
+}
+
+/// The uncompressed public key: 0x04, x, y.
+pub fn public_key(private_key: [u8; 32]) -> [u8; 65] requires valid_private_key(private_key) {
+    let (x, y) = affine(scale(limbs(private_key), Jacobian { x: GX, y: GY, z: ONE }))
+    let out: [u8; 65] = [0; 65]
+    out[0] = 4
+    put_limbs(mut out, 1, x)
+    put_limbs(mut out, 33, y)
+    out
+}
+
+/// The shared secret (the x coordinate), or `.None` if the other side's key is not a point on the curve.
+pub fn shared_secret(private_key: [u8; 32], remote: [u8]) -> Option<[u8; 32]> requires valid_private_key(private_key) {
+    if remote.len() != 65 || remote[0] != 4 { return .None }
+    let x = limbs(remote[1..33])
+    let y = limbs(remote[33..65])
+    if at_least(x, P) || at_least(y, P) { return .None }
+    let right = f_add(f_mul(f_mul(x, x), x), [7, 0, 0, 0])
+    if f_mul(y, y) != right { return .None }
+    let p = scale(limbs(private_key), Jacobian { x, y, z: ONE })
+    if is_zero(p.z) { return .None }
+    let out: [u8; 32] = [0; 32]
+    put_limbs(mut out, 0, affine(p).0)
+    .Some(out)
+}
