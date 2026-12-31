@@ -180,6 +180,8 @@ img, svg { display: block; max-width: 100%; }
 .stop:last-child { padding-bottom: 0; }
 .stop > * { max-width: 64ch; }
 .stop > * + * { margin-top: 16px; }
+.stop h4 { margin-bottom: 0; color: var(--cream); font: 700 1.125rem/1.3 var(--display); }
+.stop > .shot { display: block; width: 100%; max-width: 600px; height: auto; margin-block: 24px; border: 3px solid var(--pink); border-radius: 16px; }
 .stop ul { list-style: disc; }
 .stop ul, .steps { margin-bottom: 0; padding-inline-start: 1.4em; }
 .stop li li, .steps li { padding-inline-start: 6px; }

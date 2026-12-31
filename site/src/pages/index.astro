@@ -4,7 +4,7 @@ import '@fontsource-variable/instrument-sans';
 import '../styles.css';
 import quicksand from '@fontsource-variable/quicksand/files/quicksand-latin-wght-normal.woff2?url';
 import instrument from '@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url';
-import { getImage } from 'astro:assets';
+import { getImage, Image } from 'astro:assets';
 import Wordmark from '../components/Wordmark.astro';
 import Demo from '../components/Demo.astro';
 import LeanArt from '../components/LeanArt.astro';
@@ -15,6 +15,9 @@ import Tweet from '../components/Tweet.astro';
 import Stop from '../components/Stop.astro';
 import { css } from '../lib/pedaling.mjs';
 import { leanCss } from '../lib/leaning.mjs';
+import shotFind from '../assets/app/find.webp';
+import shotSignIn from '../assets/app/sign-in.webp';
+import shotPin from '../assets/app/pin.webp';
 import plateWide from '../assets/art/plate-wide.webp';
 import plateTall from '../assets/art/plate-tall.webp';
 
@@ -32,12 +35,15 @@ const SONY_MAC = 'https://www.playstation.com/en-us/support/games/playstation-re
 const SONY_SETTINGS = 'https://www.playstation.com/en-us/support/games/remote-play-settings/';
 const SONY_TROUBLE = 'https://www.playstation.com/en-us/support/games/ps4-remote-play-connection-troubleshooting/';
 
-// The sign-in page Remote Play clients use to get an account ID.
+// The page the app opens for "Sign in with PlayStation".
 const PSN_SIGN_IN =
   'https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code&client_id=ba495a24-818c-472b-b12d-ff231c1b5745&redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect&scope=psn:clientapp&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal';
 
+const VERSION = '0.0.2';
 const DOWNLOAD = 'https://github.com/PeerRich/LeonidaRyder/releases/latest';
 const ACCOUNT_LOOKUP = 'https://psn.flipscreen.games/';
+
+const shot = { class: 'shot', widths: [480, 720, 1000, 1339], sizes: '(max-width: 700px) calc(100vw - 72px), 600px', quality: 85 };
 
 const nav = [
   ['How it works', '#how'],
@@ -49,8 +55,9 @@ const nav = [
 const stops = [
   ['install', 'Install the app'],
   ['ps5', 'Prepare the PS5'],
-  ['psn', 'Get your account ID'],
-  ['pair', 'Pair the Mac'],
+  ['find', 'Find your PS5'],
+  ['psn', 'Sign in with PlayStation'],
+  ['pair', 'Enter the PIN'],
   ['network', 'Sort out the network'],
   ['bike', 'Connect the bike'],
   ['webcam', 'Set up the webcam'],
@@ -130,7 +137,7 @@ const stops = [
 
       <section id="how" class="wrap">
         <h2>Your legs are the controller</h2>
-        <p class="lede">LeonidaRyder is our own PS5 Remote Play client, a native Mac app written in <a href="https://blood-lang.org">Blood</a> and built only for ryding in GTA&nbsp;6. It shows your PS5 on the Mac and turns what you do on the bike into input. Version 0.0.1 is the first release. It hasn’t been tested with a real PS5 or a real bike yet, so expect rough edges.</p>
+        <p class="lede">LeonidaRyder is our own PS5 Remote Play client, a native Mac app written in <a href="https://blood-lang.org">Blood</a> and built only for ryding in GTA&nbsp;6. It shows your PS5 on the Mac and turns what you do on the bike into input. Version {VERSION} is an early release. It hasn’t been tested with a real PS5 or the physical bike yet, so expect rough edges.</p>
 
         <div class="feature">
           <PedalArt />
@@ -167,7 +174,7 @@ const stops = [
         <h2>What you need</h2>
         <dl class="needs">
           <div><dt>PS5 with GTA 6</dt><dd>On the latest system software, with Remote Play turned on.</dd></div>
-          <div><dt>PlayStation account</dt><dd>The same account you use on the console.</dd></div>
+          <div><dt>PlayStation account</dt><dd>The one you use on the console. You sign in with it once during setup.</dd></div>
           <div><dt>Mac with a webcam</dt><dd>Apple Silicon and macOS&nbsp;15 or later. The webcam can be built in or external.</dd></div>
           <div><dt>DH FitLife exercise bike</dt><dd>With Bluetooth. It’s the bike the app is built for.</dd></div>
           <div><dt>A decent connection</dt><dd>Sony asks for at least 5&nbsp;Mbps up and down for Remote Play and recommends 15&nbsp;Mbps. <a href={SONY_MAC}>Sony’s requirements</a></dd></div>
@@ -177,7 +184,7 @@ const stops = [
 
       <section id="setup" class="wrap">
         <h2>Setup guide</h2>
-        <p class="lede">Eight stops from a fresh download to your first ryde. The PS5 steps follow Sony’s current support pages, and the app steps match version 0.0.1.</p>
+        <p class="lede">Nine stops from a fresh download to your first ryde. The app walks you through the PS5 part in three of them: find it, sign in, enter a PIN. Everything here matches version {VERSION}.</p>
 
         <div class="guide">
           <nav class="stops-nav" aria-label="Setup steps">
@@ -187,40 +194,59 @@ const stops = [
           <ol class="route">
             <Stop id="install" title="Install the app">
               <ol class="steps">
-                <li><a href={DOWNLOAD}>Download LeonidaRyder</a> from GitHub. It’s a 1.5&nbsp;MB zip for Apple Silicon.</li>
+                <li><a href={DOWNLOAD}>Download LeonidaRyder</a> from GitHub. Version {VERSION} is a 1.6&nbsp;MB zip for Apple Silicon.</li>
                 <li>Unzip it, move <b>LeonidaRyder.app</b> to Applications and open it.</li>
                 <li>macOS blocks the first launch because the app isn’t notarized. Go to <b>System Settings &gt; Privacy &amp; Security</b>, find the message about LeonidaRyder and click <b>Open Anyway</b>.</li>
               </ol>
-              <p>macOS asks for Bluetooth, the camera and the local network when the app first uses each one. Allow all three.</p>
+              <p>macOS asks for Bluetooth, the camera and the local network when the app first uses each one. Allow all three. It may ask again after an update.</p>
             </Stop>
 
             <Stop id="ps5" title="Prepare the PS5">
               <ol class="steps">
                 <li>Update the console to the latest system software.</li>
-                <li>Go to <b>Settings &gt; System &gt; Remote Play</b> and turn on <b>Enable Remote Play</b>. The setting is per user, so do it on the account you play with.</li>
-                <li>To start from rest mode, go to <b>Settings &gt; System &gt; Power Saving &gt; Features Available in Rest Mode</b>. Turn on <b>Stay Connected to the Internet</b> and <b>Enable Turning on PS5 from Network</b>.</li>
+                <li>Open <b>Settings</b>, the gear at the top right, then <b>System &gt; Remote Play</b>. Turn on <b>Enable Remote Play</b>. The setting is per user, so do it on the account you play with.</li>
+                <li>If you want the Mac to wake the console later, go to <b>Settings &gt; System &gt; Power Saving &gt; Features Available in Rest Mode</b>. Turn on <b>Stay Connected to the Internet</b> and <b>Enable Turning on PS5 from Network</b>.</li>
               </ol>
               <p class="source">Sony: <a href={SONY_MAC}>Remote Play on PC and Mac</a>, <a href={SONY_SETTINGS}>Remote Play settings</a></p>
             </Stop>
 
-            <Stop id="psn" title="Get your account ID">
-              <p>To pair with a PS5, LeonidaRyder needs your PSN account ID. That’s a number tied to your account, not the online ID your friends see. The app takes it in base64, 12 characters ending in <code>=</code>, or as the plain decimal number.</p>
-              <ul>
-                <li><b>Look it up.</b> Enter your online ID on <a href={ACCOUNT_LOOKUP} target="_blank" rel="noopener">psn.flipscreen.games</a> and copy the encoded ID. It’s a third-party site, so it sees the name you type. Your PSN privacy settings have to let anyone find you in search while you do it. It never needs your password.</li>
-                <li><b>Sign in.</b> Not in version 0.0.1. The idea is that you log in on <a href={PSN_SIGN_IN} target="_blank" rel="noopener">Sony’s own page</a> and the app fills in the account ID.</li>
-              </ul>
-              <p>Use the account that’s signed in on the PS5. If a sign-in page leaves you with a redirect link or a code, treat it like a password and don’t share it.</p>
+            <Stop id="find" title="Find your PS5">
+              <ol class="steps">
+                <li>Turn on the PS5. It has to be on the same Wi-Fi or router as the Mac.</li>
+                <li>Open <b>PS5</b> in LeonidaRyder. It searches your home network by itself and shows a card for every console it finds.</li>
+                <li>Click yours.</li>
+              </ol>
+              <Image {...shot} src={shotFind} alt="Step 1 in the app: two consoles found, Living Room PS5 is on and Bedroom PS5 is asleep" />
+              <p>If the card says <b>Asleep</b>, press the PS button on the controller. The Mac can only wake a PS5 it’s already paired with.</p>
+              <p>No card? Click <b>Can’t find it?</b> and type the console’s IPv4 address. It’s on the PS5 under <b>Settings &gt; Network &gt; View Connection Status</b>.</p>
             </Stop>
 
-            <Stop id="pair" title="Pair the Mac">
+            <Stop id="psn" title="Sign in with PlayStation">
+              <p>Your PS5 only accepts players it knows, so the app needs to learn which account is yours.</p>
               <ol class="steps">
-                <li>Put the Mac and the PS5 on the same network.</li>
-                <li>In LeonidaRyder, open <b>PS5</b> and click <b>Search</b>, or type the console’s IP address.</li>
-                <li>Enter your PSN account ID.</li>
-                <li>On the PS5, go to <b>Settings &gt; System &gt; Remote Play &gt; Pair Device</b>. Some system versions, and the app, call it <b>Link Device</b>. The TV shows an 8-digit PIN.</li>
-                <li>Type the PIN into the app, keep it on the TV and click <b>Pair</b>.</li>
+                <li>Click <b>Sign in with PlayStation</b>. A window opens with <a href={PSN_SIGN_IN} target="_blank" rel="noopener">Sony’s own page</a>.</li>
+                <li>Sign in with the account that’s signed in on the PS5.</li>
+                <li>The window closes by itself and the app moves on to the PIN.</li>
               </ol>
-              <p>If your PS5 user has a login passcode, enter that on the same page. Once paired, <b>Wake PS5</b> can start the console from rest mode.</p>
+              <Image {...shot} src={shotSignIn} alt="Step 2 in the app: a Sign in with PlayStation button, with links to use the browser or enter the account ID manually" />
+              <p>The app never sees your password and keeps only your account ID. Start from the button in the app, because signing in from this website won’t connect anything.</p>
+              <h4>If the window doesn’t work</h4>
+              <ul>
+                <li><b>Use your browser instead.</b> The same page opens in your browser. When it only says “redirect”, copy everything in the address bar and paste it into the app. That address contains a sign-in code, so don’t share it.</li>
+                <li><b>Enter manually.</b> Type your account ID, either 12 characters ending in <code>=</code> or a long number. It isn’t the online ID your friends see. If you don’t know it, <a href={ACCOUNT_LOOKUP} target="_blank" rel="noopener">psn.flipscreen.games</a> can look it up from your online ID. That’s a third-party site, and it only works if your PSN privacy settings let anyone find you in search. It doesn’t need your password.</li>
+              </ul>
+            </Stop>
+
+            <Stop id="pair" title="Enter the PIN">
+              <ol class="steps">
+                <li>On the PS5, open <b>Settings</b>, the gear at the top right.</li>
+                <li>Go to <b>System &gt; Remote Play</b> and check that <b>Enable Remote Play</b> is on.</li>
+                <li>Choose <b>Link Device</b>. Newer system software calls it <b>Pair Device</b>. An 8-digit PIN appears on the TV.</li>
+                <li>Leave it on the TV, type it into the eight boxes in the app and click <b>Pair</b>.</li>
+              </ol>
+              <Image {...shot} src={shotPin} alt="Step 3 in the app: the menu path Settings, System, Remote Play, Link Device above eight boxes for the PIN" />
+              <p>The PIN expires after about five minutes. If it runs out, go back on the PS5, choose <b>Link Device</b> again and type the new one.</p>
+              <p>When the app says <b>You’re ready to Ryde</b>, the Mac is paired. From then on it connects by itself when you open it, and you can turn that off on the same page. If your PS5 user has a login passcode, the app asks for the 4 digits when the PS5 does.</p>
               <p class="source">Sony: <a href={SONY_SETTINGS}>Pair Device</a></p>
             </Stop>
 
@@ -228,8 +254,9 @@ const stops = [
               <ul>
                 <li><b>Wire the PS5 to the router</b> if you can. Wire the Mac too, or keep it on 5&nbsp;GHz Wi-Fi.</li>
                 <li><b>Start on your home network.</b> Pairing needs both devices on the same one, and it’s the shortest path for the video.</li>
+                <li><b>Avoid guest Wi-Fi.</b> It often keeps devices from seeing each other.</li>
                 <li><b>Pause big downloads</b> on the console and on everything else that shares the connection.</li>
-                <li><b>Stay home for now.</b> Version 0.0.1 only works on your local network. Playing from elsewhere would need a remote connection, where router settings like UPnP and NAT type start to matter.</li>
+                <li><b>Stay home.</b> LeonidaRyder works on your local network only. It can’t connect from outside your home.</li>
               </ul>
               <p class="source">Sony: <a href={SONY_TROUBLE}>Remote Play connection help</a></p>
             </Stop>
@@ -268,7 +295,7 @@ const stops = [
 
       <section id="trouble" class="wrap">
         <h2>Troubleshooting</h2>
-        <p class="lede">The PS5 fixes draw on Sony’s support pages. The rest comes from how the app works.</p>
+        <p class="lede">When something goes wrong, the app says what happened and what to do next. Here’s more on the likely ones.</p>
         <div class="fixes">
           <div>
             <h3>macOS won’t open the app</h3>
@@ -276,19 +303,35 @@ const stops = [
           </div>
           <div>
             <h3>The Mac can’t find the PS5</h3>
-            <p>Check that both are on the same network, that Remote Play is on for your user, and that the console is on or in rest mode. Then type the console’s IP address into the app instead of searching.</p>
+            <p>Turn the PS5 on and put both on the same network, not a guest Wi-Fi. On the Mac, LeonidaRyder has to be on under <b>System Settings &gt; Privacy &amp; Security &gt; Local Network</b>. Still nothing? Click <b>Can’t find it?</b> and type the IP address.</p>
           </div>
           <div>
             <h3>The PS5 won’t wake up</h3>
-            <p>Both rest mode options from <a href="#ps5">Prepare the PS5</a> have to be on. If one was off, turn the console on once with the controller.</p>
+            <p>Waking only works once the PS5 is paired. Until then, press the PS button on the controller. After pairing, both rest mode options from <a href="#ps5">Prepare the PS5</a> have to be on.</p>
           </div>
           <div>
-            <h3>Pairing fails</h3>
-            <p>Make sure the account ID belongs to the user signed in on the PS5, then get a fresh PIN and try again.</p>
+            <h3>Sony’s sign-in page doesn’t work</h3>
+            <p>Check that the Mac is online and try once more. Then click <b>Use your browser instead</b>, or <b>Enter manually</b> if you know your account ID. <a href="#psn">Both are explained here</a>.</p>
+          </div>
+          <div>
+            <h3>Link Device is grey</h3>
+            <p>Turn on <b>Enable Remote Play</b> on the same PS5 screen first.</p>
+          </div>
+          <div>
+            <h3>“PIN expired, get a new one”</h3>
+            <p>The PIN was mistyped or is too old. Go back on the PS5, choose <b>Link Device</b> again and type the new number while it’s still on the TV.</p>
+          </div>
+          <div>
+            <h3>“This PS5 doesn’t know your account”</h3>
+            <p>You signed in with a different account than the one on the console. Click <b>Back</b> and sign in with the one that’s signed in on the PS5.</p>
+          </div>
+          <div>
+            <h3>“Someone is already using Remote Play”</h3>
+            <p>Close Remote Play on the other phone, tablet or computer, then try again.</p>
           </div>
           <div>
             <h3>The picture stutters or lags</h3>
-            <p>On the PS5, run <b>Settings &gt; Network &gt; Connection Status &gt; Test Internet Connection</b>. Go wired where you can, use 5&nbsp;GHz where you can’t, and stop other downloads.</p>
+            <p>On the app’s PS5 page, open <b>Advanced</b> and lower the <b>Bitrate</b>. Go wired where you can, use 5&nbsp;GHz where you can’t, and stop other downloads.</p>
           </div>
           <div>
             <h3>The bike doesn’t show up</h3>
@@ -304,8 +347,10 @@ const stops = [
       <section id="faq" class="wrap">
         <h2>FAQ</h2>
         <div class="faq">
-          <details><summary>Can I download it now?</summary><p>Yes. <a href={DOWNLOAD}>Version 0.0.1 is on GitHub</a>. You need a Mac with Apple Silicon and macOS&nbsp;15 or later.</p></details>
-          <details><summary>How finished is it?</summary><p>It’s a first release. The tests run against a simulated PS5, and nobody has tried it with a real console or the physical bike yet.</p></details>
+          <details><summary>Can I download it now?</summary><p>Yes. <a href={DOWNLOAD}>Version {VERSION} is on GitHub</a>. You need a Mac with Apple Silicon and macOS&nbsp;15 or later.</p></details>
+          <details><summary>How finished is it?</summary><p>Version {VERSION} is an early release. The whole app is built, but its tests run against a pretend PS5. A real console, a complete PlayStation sign-in, the physical bike and a real webcam haven’t been tested yet.</p></details>
+          <details><summary>Does the app see my PlayStation password?</summary><p>No. You type it on Sony’s page, and the app doesn’t read what you enter there. It uses the sign-in once to ask Sony for your account ID. The ID and your PS5 pairing keys are saved on your Mac, unencrypted, in a folder only your macOS user can read.</p></details>
+          <details><summary>Do I have to pair every time?</summary><p>No. The app remembers your PS5 and connects by itself when it opens.</p></details>
           <details><summary>Can I try it without a bike?</summary><p>Yes. Choose <b>Simulation</b> on the Ryde page and set cadence, speed and lean with sliders.</p></details>
           <details><summary>Does it work with other bikes?</summary><p>It’s built for DH FitLife. It also reads the standard Bluetooth fitness and cadence services and FitShow, so other bikes that use those may work.</p></details>
           <details><summary>Is this a mod?</summary><p>No. It’s our own Remote Play client, written in Blood. The game runs unmodified on your PS5, and the Mac sends input the way a Remote Play client does.</p></details>
