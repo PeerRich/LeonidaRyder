@@ -1,8 +1,34 @@
 /// The few pieces of HTTP that Remote Play uses, over plain TCP and UDP.
 namespace rp
 
+/// Why something failed, for the cases where the ryder can do something about it.
+@derive(Copy, Eq, Show)
+pub enum Cause {
+    Other
+    /// Not an IP address.
+    Address
+    /// macOS or the network keeps the app from searching.
+    Blocked
+    /// Nothing answers there.
+    Unreachable
+    /// In rest mode.
+    Resting
+    /// The console is there, but refuses connections.
+    RemotePlayOff
+    /// The console is there, but not waiting for a PIN.
+    NotWaiting
+    PinRefused
+    AccountUnknown
+    InUse
+    Version
+    /// The pairing no longer works.
+    PairAgain
+    PasscodeNeeded
+    PasscodeWrong
+}
+
 /// Something that went wrong, worded for the person riding.
-pub struct Problem { pub text: str }
+pub struct Problem { pub text: str, pub cause: Cause = .Other }
 
 impl std.Show for Problem {
     fn show(x: Self, mut s: str) { s.push(x.text) }
@@ -70,14 +96,14 @@ priv fn request(fd: std.os.Fd, data: [u8], timeout_ms: u64) -> (Head, Vec<u8>)
         }
         if got.len() > RESPONSE_MAX * 2 { fail Problem { text: "The PS5 sent an answer that is too long." } }
         if !open { fail Problem { text: "The PS5 closed the connection." } }
-        if now_ms() > deadline { fail Problem { text: "The PS5 did not answer in time." } }
+        if now_ms() > deadline { fail Problem { text: "The PS5 did not answer in time.", cause: .Unreachable } }
         std.sys.Clock.sleep(std.time.millis(2))
     }
 }
 
 priv fn dial(host: str, port: u16) -> std.os.Fd needs { std.sys.Net } fails { Problem } {
-    let addr = std.sys.SocketAddr.parse_ip(host, port) catch { _ => fail Problem { text: "\"$host\" is not an IP address." } }
-    std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { _ => fail Problem { text: "Could not connect to the PS5 at $host. Is it on, with Remote Play enabled?" } }
+    let addr = std.sys.SocketAddr.parse_ip(host, port) catch { _ => fail Problem { text: "\"$host\" is not an IP address.", cause: .Address } }
+    std.sys.Net.connect(addr, .Some(std.os.Timespec { sec: 5, nsec: 0 })) catch { _ => fail Problem { text: "Could not connect to the PS5 at $host. Is it on, with Remote Play enabled?", cause: .Unreachable } }
 }
 
 /// Reads hexadecimal of up to `out` bytes, zero-padded at the end.
@@ -96,15 +122,14 @@ priv fn sixteen(v: [u8]) -> Option<[u8; 16]> {
 }
 
 /// What the PS5 says about itself when it refuses.
-priv fn refusal(h: Head) -> str {
+priv fn refusal(h: Head) -> Problem {
     let reason = hex_bytes(h.get("RP-Application-Reason") ?? "", 4) ?? [0, 0, 0, 0]
-    let code = word_at(reason, 0)
-    match code {
-        0x80108B09 => "The PS5 refused the PIN. Check that it has not expired."
-        0x80108B02 => "The PS5 does not know this PSN account. Check the Account ID."
-        0x80108B10 => "Remote Play is already in use on the PS5."
-        0x80108B15 => "Remote Play crashed on the PS5. Restart the console."
-        0x80108B11 => "The PS5's Remote Play version does not match."
-        _ => "The PS5 refused with HTTP ${h.code}."
+    match word_at(reason, 0) {
+        0x80108B09 => Problem { text: "The PS5 refused the PIN. Check that it has not expired.", cause: .PinRefused }
+        0x80108B02 => Problem { text: "The PS5 does not know this PSN account. Check the Account ID.", cause: .AccountUnknown }
+        0x80108B10 => Problem { text: "Remote Play is already in use on the PS5.", cause: .InUse }
+        0x80108B15 => Problem { text: "Remote Play crashed on the PS5. Restart the console." }
+        0x80108B11 => Problem { text: "The PS5's Remote Play version does not match.", cause: .Version }
+        _ => Problem { text: "The PS5 refused with HTTP ${h.code}." }
     }
 }

@@ -28,6 +28,23 @@ priv fn radio(mut s: App, mut buffer: Vec<u8>) needs { mac.Bluetooth } {
     }
 }
 
+priv fn web(mut s: App, mut buffer: Vec<u8>) needs { mac.Web } {
+    let errands = std.mem.take(mut s.errands)
+    for e in move errands {
+        match move e {
+            .Open => mac.Web.open(std.bytes.of_str(sign_in_url()), std.bytes.of_str(PSN_REDIRECT))
+            .Browse => mac.Web.browse(std.bytes.of_str(sign_in_url()))
+            .Close => mac.Web.close()
+            .Ask { url, form } => mac.Web.request(std.bytes.of_str(url), std.bytes.of_str(authorization()), std.bytes.of_str(form))
+        }
+    }
+    for _ in 0..8u64 {
+        let n = mac.Web.next(mut buffer)
+        if n == 0 { break }
+        s.hear_web(std.text.from_utf8_lossy(buffer[0..n]))
+    }
+}
+
 priv fn hands(mut s: App) needs { mac.Input } {
     let g = mac.Gamepad {}
     s.gamepad = mac.Input.gamepad(mut g)
@@ -40,7 +57,7 @@ priv fn hands(mut s: App) needs { mac.Input } {
 pub fn main() -> u8 {
     provide {
         std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.MacUnsafeHost
-        mac.Video, mac.Audio, mac.Bluetooth, mac.Camera, mac.Input
+        mac.Video, mac.Audio, mac.Bluetooth, mac.Camera, mac.Input, mac.Web
     } {
         let wheel = std.sync.Shared.new_mutex<Wheel>(Wheel {})
         defer std.sync.Shared.release_mutex(move wheel)
@@ -53,7 +70,11 @@ pub fn main() -> u8 {
 
         let s = App { settings: Settings.load() }
         s.simulate = s.settings.bike.is_empty()
-        s.launch(std.os.args())
+        s.setup.host = s.settings.host.clone()
+        s.setup.step = next_step(s.settings)
+        let args = std.os.args()
+        s.launch(args)
+        if args.is_empty() && s.settings.auto_connect && s.settings.paired is .Some(_) { s.start(false) }
         s.ryde.lean.center = s.settings.lean_center
         s.link.wanted = s.settings.bike.clone()
         s.scanning = !s.settings.bike.is_empty()
@@ -76,11 +97,11 @@ pub fn main() -> u8 {
 }
 
 priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, wheel: std.sync.Shared<std.sync.Mutex<Wheel>>)
-    needs { ui.WindowHost, ui.MacUnsafeHost, mac.Video, mac.Bluetooth, mac.Camera, mac.Input, std.sys.Clock, std.sys.Fs, std.sys.Env }
+    needs { ui.WindowHost, ui.MacUnsafeHost, mac.Video, mac.Bluetooth, mac.Camera, mac.Input, mac.Web, std.sys.Clock, std.sys.Fs, std.sys.Env }
 {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
-    let buffer = Vec.filled<u8>(8192, 0)
+    let buffer = Vec.filled<u8>(16384, 0)
     let last = std.sys.Clock.now()
     let scanning = false
     let webcam = false
@@ -96,6 +117,7 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
             |mut s, move m, mut c| {
                 if m is .Fullscreen { c.fullscreen() }
                 s.on(move m)
+                if s.setup.focus && s.page == .Console { s.setup.focus = false; c.focus(pin_field()) }
             })
         if !more { break }
         while news.try_recv() is .Ok(n) { s.hear(n) }
@@ -117,6 +139,8 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
         if webcam { mac.Camera.landmarks(mut s.landmarks) }
         hands(mut s)
         s.advance(dt)
+        s.look_around()
+        web(mut s, mut buffer)
         let to_send = Wheel { pad: s.pad, stop: s.stopping, hevc: s.settings.video.codec is .H265 }
         wheel.with_mutex { mut w => w = to_send }
         if s.playing != awake { awake = s.playing; mac.Input.keep_awake(awake) }
@@ -139,7 +163,7 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
 }
 
 priv fn keep(mut s: App) needs { std.sys.Env, std.sys.Fs } {
-    if !s.settings.save() { s.trouble = "The settings could not be saved." }
+    if !s.settings.save() { s.trouble = .Some(Trouble { title: "The settings could not be saved", help: "Check that this Mac has free disk space." }) }
 }
 
 priv fn show(mut r: ui.app.Runner<ui.app.Main, Msg>, slot: u32, picture: u64) needs { ui.WindowHost, ui.MacUnsafeHost, mac.Video } {

@@ -9,6 +9,8 @@ pub struct Settings {
     pub account_id: str = ""
     pub passcode: str = ""
     pub paired: Option<rp.Paired> = .None
+    /// Connect to the paired PS5 as soon as the app opens.
+    pub auto_connect: bool = true
     /// The bike to connect to by itself.
     pub bike: str = ""
     pub lean_center: f64 = 0.0

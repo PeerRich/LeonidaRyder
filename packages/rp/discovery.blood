@@ -8,6 +8,8 @@ priv const DISCOVERY_VERSION: str = "00030010"
 pub struct Found {
     pub ip: str
     pub name: str
+    /// Its MAC address in lower case, as in `Paired.mac`.
+    pub mac: str
     /// In rest mode: it has to be woken before a session.
     pub resting: bool
     /// The game running on it, empty if none.
@@ -18,7 +20,7 @@ pub fn parse_discovery(ip: str, text: str) -> Option<Found> {
     let h = Head.parse(text)?
     if h.code != 200 && h.code != 620 { return .None }
     if (h.get("host-type") ?? "PS5") != "PS5" { return .None }
-    .Some(Found { ip: ip.clone(), name: h.get("host-name") ?? "PS5", resting: h.code == 620, game: h.get("running-app-name") ?? "" })
+    .Some(Found { ip: ip.clone(), name: h.get("host-name") ?? "PS5", mac: std.text.ascii_lower_str(h.get("host-id") ?? ""), resting: h.code == 620, game: h.get("running-app-name") ?? "" })
 }
 
 priv fn search_packet() -> Vec<u8> {
@@ -52,7 +54,7 @@ priv fn discovery_socket() -> std.os.Fd needs { std.sys.Net } fails { Problem } 
 pub fn discover(host: str, wait_ms: u64) -> Vec<Found> needs { std.sys.Net, std.sys.Clock } fails { Problem } {
     let out: Vec<Found> = []
     let to = if host.is_empty() { "255.255.255.255" } else { host.clone() }
-    let addr = std.sys.SocketAddr.parse_ip(to, DISCOVERY_PORT) catch { _ => fail Problem { text: "\"$to\" is not an IP address." } }
+    let addr = std.sys.SocketAddr.parse_ip(to, DISCOVERY_PORT) catch { _ => fail Problem { text: "\"$to\" is not an IP address.", cause: .Address } }
     let fd = discovery_socket()?
     defer std.sys.Net.close_quiet(move fd)
     let start = now_ms()
@@ -60,7 +62,7 @@ pub fn discover(host: str, wait_ms: u64) -> Vec<Found> needs { std.sys.Net, std.
     while now_ms() - start < wait_ms {
         if now_ms() >= next {
             next = now_ms() + 500
-            let _ = std.sys.Net.send_to(fd, addr, search_packet()) catch { _ => fail Problem { text: "Could not search the network. Allow LeonidaRyder under Privacy & Security, Local Network." } }
+            let _ = std.sys.Net.send_to(fd, addr, search_packet()) catch { _ => fail Problem { text: "Could not search the network. Allow LeonidaRyder under Privacy & Security, Local Network.", cause: .Blocked } }
         }
         let got = std.bytes.Bytes.new()
         if (try std.sys.Net.recv_from(fd, mut got, 1500)) is .Ok(from) {
@@ -77,10 +79,10 @@ pub fn discover(host: str, wait_ms: u64) -> Vec<Found> needs { std.sys.Net, std.
 }
 
 pub fn wake(host: str, regist_key: str) needs { std.sys.Net } fails { Problem } {
-    let addr = std.sys.SocketAddr.parse_ip(host, DISCOVERY_PORT) catch { _ => fail Problem { text: "\"$host\" is not an IP address." } }
+    let addr = std.sys.SocketAddr.parse_ip(host, DISCOVERY_PORT) catch { _ => fail Problem { text: "\"$host\" is not an IP address.", cause: .Address } }
     if wake_packet(regist_key) is .Some(p) {
         let fd = discovery_socket()?
         defer std.sys.Net.close_quiet(move fd)
-        let _ = std.sys.Net.send_to(fd, addr, p) catch { _ => fail Problem { text: "Could not reach the PS5 at $host." } }
-    } else { fail Problem { text: "The saved pairing is damaged. Pair again." } }
+        let _ = std.sys.Net.send_to(fd, addr, p) catch { _ => fail Problem { text: "Could not reach the PS5 at $host.", cause: .Unreachable } }
+    } else { fail Problem { text: "The saved pairing is damaged. Pair again.", cause: .PairAgain } }
 }

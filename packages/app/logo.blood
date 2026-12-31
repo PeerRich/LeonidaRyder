@@ -1,0 +1,62 @@
+/// The wordmark, drawn from the same strokes as the site's `wordmark.mjs`: x-height 68, stroke 15, round ends.
+namespace app
+
+priv const PI: f32 = 3.1415927
+/// The size of the whole word in its own units.
+priv const LOGO_W: f32 = 928.0
+priv const LOGO_H: f32 = 154.0
+
+priv struct Pen { scale: f32, x: f32, rgb: u32 }
+
+priv fn Pen.at(p: Pen, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new((p.x + x) * p.scale, (y + 45.0) * p.scale) }
+priv fn Pen.line(p: Pen, mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32) { c.line(p.at(x0, y0), p.at(x1, y1), stroke(p.rgb, 15.0 * p.scale)) }
+priv fn Pen.arc(p: Pen, mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, from: f32, to: f32) { c.arc(p.at(x, y), r * p.scale, from, to, stroke(p.rgb, 15.0 * p.scale)) }
+priv fn Pen.round(p: Pen, mut c: ui.canvas.Ctx) { p.arc(mut c, 34.0, 34.0, 34.0, 0.0, PI * 2.0) }
+priv fn Pen.dot(p: Pen, mut c: ui.canvas.Ctx, y: f32, r: f32) { c.line(p.at(-0.05, y), p.at(0.05, y), stroke(p.rgb, r * 2.0 * p.scale)) }
+
+/// Draws one letter and answers with how wide it is, the gap after it included. `R` is the dotted r.
+priv fn Pen.letter(p: Pen, mut c: ui.canvas.Ctx, letter: u8) -> f32 {
+    let gap: f32 = 27.0
+    match letter {
+        108 => { p.line(mut c, 0.0, -36.0, 0.0, 68.0); gap }
+        101 => {
+            p.line(mut c, 0.0, 34.0, 68.0, 34.0)
+            // From the end of the opening, over the top, back to the bar.
+            p.arc(mut c, 34.0, 34.0, 34.0, 0.8685, PI * 2.0)
+            68.0 + gap
+        }
+        111 => { p.round(mut c); 68.0 + gap }
+        110 => {
+            p.line(mut c, 0.0, 0.0, 0.0, 68.0)
+            p.arc(mut c, 28.0, 28.0, 28.0, PI, PI * 2.0)
+            p.line(mut c, 56.0, 28.0, 56.0, 68.0)
+            56.0 + gap
+        }
+        105 => { p.line(mut c, 0.0, 0.0, 0.0, 68.0); p.dot(mut c, -27.0, 9.0); gap }
+        100 => { p.round(mut c); p.line(mut c, 68.0, -36.0, 68.0, 68.0); 68.0 + gap }
+        97 => { p.round(mut c); p.line(mut c, 68.0, 0.0, 68.0, 68.0); 68.0 + gap }
+        121 => { p.line(mut c, 0.0, 0.0, 33.0, 60.0); p.line(mut c, 64.0, 0.0, 19.0, 100.0); 64.0 + gap }
+        114 => {
+            p.line(mut c, 0.0, 0.0, 0.0, 68.0)
+            c.cubic_bezier(p.at(0.0, 36.0), p.at(0.0, 14.0), p.at(14.0, 1.0), p.at(34.0, 1.0), stroke(p.rgb, 15.0 * p.scale))
+            34.0 + gap
+        }
+        82 => {
+            c.cubic_bezier(p.at(0.0, 37.0), p.at(0.0, 14.0), p.at(14.0, 3.0), p.at(38.0, 3.0), stroke(p.rgb, 15.0 * p.scale))
+            p.dot(mut c, 63.0, 10.5)
+            38.0 + 17.0
+        }
+        _ => 0.0
+    }
+}
+
+priv fn logo(mut v: ui.View<Msg>, key: str, w: f32) {
+    v.canvas(key, ui.Size { w, h: w * LOGO_H / LOGO_W }, |mut c, _t| {
+        let p = Pen { scale: w / LOGO_W, x: 9.0, rgb: CREAM }
+        for b in b"leonida" { p.x += p.letter(mut c, b) }
+        p.x += 52.0 - 27.0
+        p.rgb = PINK
+        for b in b"Ryder" { p.x += p.letter(mut c, b) }
+    })
+    v.describe_label("LeonidaRyder")
+}

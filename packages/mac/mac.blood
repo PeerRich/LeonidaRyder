@@ -74,3 +74,15 @@ pub extern service Input {
     fn key(code: u32) -> bool = "lr_key_held"
     fn keep_awake(on: bool) = "lr_keep_awake"
 }
+
+/// Sony's sign-in page and the HTTPS requests after it. Events come as tab-separated text; see `psn`.
+pub extern service Web {
+    /// Shows `url` in a window until it leads to an address starting with `back`.
+    fn open(url: [u8], back: [u8]) = "lr_signin_open"
+    fn close() = "lr_signin_close"
+    /// Opens an address in the usual browser.
+    fn browse(url: [u8]) = "lr_open_url"
+    /// A POST if there is a form, otherwise a GET.
+    fn request(url: [u8], authorization: [u8], form: [u8]) = "lr_https"
+    fn next(mut out: [u8]) -> u64 = "lr_signin_next"
+}

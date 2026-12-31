@@ -92,9 +92,9 @@ pub fn pair(host: str, account_id: [u8; 8], pin: u32) -> Paired
 priv fn pair_at(host: str, port: u16, account_id: [u8; 8], pin: u32) -> Paired
     needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { Problem }
 {
-    let addr = std.sys.SocketAddr.parse_ip(host, port) catch { _ => fail Problem { text: "\"$host\" is not an IP address." } }
+    let addr = std.sys.SocketAddr.parse_ip(host, port) catch { _ => fail Problem { text: "\"$host\" is not an IP address.", cause: .Address } }
     if !(knock(addr) ?? false) {
-        fail Problem { text: "The PS5 at $host is not waiting to pair. Open Link Device on it and keep the PIN on screen." }
+        fail Problem { text: "The PS5 at $host is not waiting to pair. Open Link Device on it and keep the PIN on screen.", cause: .NotWaiting }
     }
     std.sys.Clock.sleep(std.time.millis(100))
     let seed = std.sys.Random.bytes(16) catch { _ => fail Problem { text: "No random numbers available." } }
@@ -105,7 +105,7 @@ priv fn pair_at(host: str, port: u16, account_id: [u8; 8], pin: u32) -> Paired
     let fd = dial(host, port)?
     defer std.sys.Net.close_quiet(move fd)
     let (answer, body) = request(fd, whole, 6000)?
-    if answer.code != 200 { fail Problem { text: refusal(answer) } }
+    if answer.code != 200 { fail refusal(answer) }
     crypt.decrypt(0, mut body)
     let text = std.text.from_utf8_slice(body) ?? ""
     if parse_pairing(text) is .Some(p) { p } else { fail Problem { text: "The PS5's pairing answer could not be read. Try a new PIN." } }

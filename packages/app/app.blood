@@ -26,10 +26,19 @@ pub enum Msg {
     Account { text: str }
     Pin { text: str }
     Passcode { text: str }
-    Search
-    Choose { ip: str }
+    To { step: Step }
+    Choose { found: rp.Found }
+    Locate
+    ByAddress
+    ByHand
+    UseAccount
+    Advanced
+    AutoConnect
+    SignIn
+    Browser
+    CancelSignIn
+    Paste { text: str }
     Pair
-    Forget
     Wake
     Codec
     Start
@@ -43,14 +52,15 @@ pub const PAGES: [(Page, str); 6] = [(Page.Ryde, "Ryde"), (Page.Bike, "Bike"), (
 
 /// Starts on a page or with a simulated bike: `--page PS5 --preset Sprint --lean 12`. A last `--start` begins the Ryde at once.
 pub fn App.launch(mut s: App, args: [str]) {
-    for i in 1..args.len() {
+    for i in 0..args.len() {
         let value = args[i]
+        if value == "--start" { s.start(true) }
+        if i == 0 { continue }
         if args[i - 1] == "--page" { for p in PAGES { if p.1 == value { s.page = p.0 } } }
         if args[i - 1] == "--preset" {
             for p in ride.PRESETS { if p.1 == value { s.simulate = true; s.on(.Pick { preset: p.0 }) } }
         }
         if args[i - 1] == "--lean" { s.sim_lean = std.num.parse_f64(value) ?? 0.0 }
-        if value == "--start" { s.on(.Start) }
     }
 }
 
@@ -84,14 +94,14 @@ pub struct App {
     pub camera: i32 = mac.CAMERA_OFF
     pub landmarks: mac.Landmarks = mac.Landmarks {}
     pub scanning: bool = false
-    pub consoles: Vec<rp.Found> = []
-    pub pin: str = ""
+    pub setup: Setup = Setup {}
+    pub errands: Vec<Errand> = []
     /// The worker has a job.
     pub busy: bool = false
     pub playing: bool = false
     pub stopping: bool = false
     pub status: str = ""
-    pub trouble: str = ""
+    pub trouble: Option<Trouble> = .None
     pub hud: bool = true
     /// Decoded pictures so far this session.
     pub pictures: u32 = 0
@@ -162,37 +172,34 @@ pub fn App.advance(mut s: App, dt_ms: f64) {
     if speed > 0.0 || s.cadence() > 0.0 { s.moving_ms += dt_ms }
 }
 
-priv fn App.ask(mut s: App, status: str, move job: Job) {
+pub fn App.ask(mut s: App, status: str, move job: Job) {
     if s.busy { return }
     s.busy = true
-    s.trouble = ""
+    s.trouble = .None
     s.status = status.clone()
     s.jobs.push(move job)
 }
 
-priv fn App.pair(mut s: App) {
-    if s.settings.host.is_empty() { s.trouble = "Enter the PS5's address, or search for it first."; return }
-    let account = rp.parse_account_id(s.settings.account_id)
-    let pin = rp.parse_pin(s.pin)
-    if account is .Some(a) {
-        if pin is .Some(p) { s.ask("Pairing", .Pair { host: s.settings.host.clone(), account: a, pin: p }) } else { s.trouble = "The PIN is the 8 digits the PS5 shows under Link Device." }
-    } else { s.trouble = "That is not a PSN Account ID. It looks like 12 characters ending in =, or a long number." }
-}
-
-priv fn App.start(mut s: App) {
+/// Connects to the paired PS5. By itself the app does not wake it; Start Ryde does.
+pub fn App.start(mut s: App, wake: bool) {
     if s.settings.paired is .Some(p) {
         if s.busy { return }
         s.pictures = 0
         s.playing = true
         s.stopping = false
-        s.ask("Connecting", .Play { connect: rp.Connect { host: s.settings.host.clone(), paired: p.clone(), video: s.settings.video, passcode: s.settings.passcode.clone() } })
-    } else { s.page = .Console; s.trouble = "Pair with your PS5 first." }
+        s.setup.passcode = false
+        s.ask("Looking for your PS5", .Play { wake, connect: rp.Connect { host: s.settings.host.clone(), paired: p.clone(), video: s.settings.video, passcode: s.settings.passcode.clone() } })
+    } else { s.page = .Console; s.go_to(next_step(s.settings)) }
 }
 
 pub fn App.on(mut s: App, move msg: Msg) {
     match move msg {
         .Tick => { s.ticked = true }
-        .Go { page } => { s.page = page }
+        .Go { page } => {
+            if s.page == .Console && page != .Console && s.setup.signing != .No { let same = s.setup.step; s.go_to(same) }
+            if page == .Console { s.setup.search_at = 0; s.setup.focus = s.setup.step == .Pin }
+            s.page = page
+        }
         .Simulate { on } => { s.simulate = on }
         .Pick { preset } => { let (c, v) = preset.values(); s.sim_cadence = c; s.sim_speed = v }
         .Turn { dial, to } => s.turn(dial, to)
@@ -214,17 +221,29 @@ pub fn App.on(mut s: App, move msg: Msg) {
         .Subscribe { value, on } => { s.orders.push(if on { .Notify { value } } else { .Quiet { value } }) }
         .Read { value } => { s.orders.push(.Read { value }) }
         .ClearLog => { s.link.log.clear() }
-        .Host { text } => { s.settings.host = text.trim().clone(); s.unsaved = true }
+        .Host { text } => { s.setup.host = text.trim().clone() }
         .Account { text } => { s.settings.account_id = text.trim().clone(); s.unsaved = true }
-        .Pin { text } => { s.pin = text }
+        .Pin { text } => { s.setup.pin = pin_digits(text) }
         .Passcode { text } => { s.settings.passcode = text; s.unsaved = true }
-        .Search => s.ask("Searching", .Discover { host: s.settings.host.clone() })
-        .Choose { ip } => { s.settings.host = ip; s.unsaved = true }
+        .To { step } => s.go_to(step)
+        .Choose { found } => s.choose(found)
+        .Locate => s.ask("Looking for your PS5", .Locate { host: s.setup.host.clone() })
+        .ByAddress => { s.setup.by_address = !s.setup.by_address }
+        .ByHand => { s.setup.by_hand = !s.setup.by_hand }
+        .UseAccount => {
+            if rp.parse_account_id(s.settings.account_id) is .Some(_) { s.go_to(.Pin) }
+            else { s.trouble = .Some(Trouble { title: "That isn't an account ID", help: "It is 12 characters ending in =, or a long number. Your online ID, the name friends see, does not work here." }) }
+        }
+        .Advanced => { s.setup.advanced = !s.setup.advanced }
+        .AutoConnect => { s.settings.auto_connect = !s.settings.auto_connect; s.unsaved = true }
+        .SignIn => { s.trouble = .None; s.setup.signing = .Window; s.errands.push(.Open) }
+        .Browser => { s.trouble = .None; s.errands.push(.Close); s.setup.signing = .Browser; s.setup.paste = ""; s.errands.push(.Browse) }
+        .CancelSignIn => s.go_to(.SignIn)
+        .Paste { text } => s.pasted(text)
         .Pair => s.pair()
-        .Forget => { s.settings.paired = .None; s.unsaved = true }
-        .Wake => { if s.settings.paired is .Some(p) { s.ask("Waking the PS5", .Wake { host: s.settings.host.clone(), key: p.regist_key.clone() }) } }
+        .Wake => { if s.settings.paired is .Some(p) { s.ask("Waking your PS5", .Wake { host: s.settings.host.clone(), key: p.regist_key.clone() }) } }
         .Codec => { s.settings.video.codec = if s.settings.video.codec is .H265 { .H264 } else { .H265 }; s.unsaved = true }
-        .Start => s.start()
+        .Start => s.start(true)
         .Stop => { s.stopping = true }
         .Hud => { s.hud = !s.hud }
         .Fullscreen => {}
@@ -235,9 +254,23 @@ pub fn App.on(mut s: App, move msg: Msg) {
 pub fn App.hear(mut s: App, move news: News) {
     match move news {
         .Status { text } => { s.status = text }
-        .Found { consoles } => { s.status = if consoles.is_empty() { "No PS5 answered." } else { "" }; s.consoles = consoles }
-        .Paired { paired } => { s.status = "Paired with ${paired.name}."; s.settings.paired = .Some(paired); s.pin = ""; s.unsaved = true }
-        .Trouble { text } => { s.trouble = text; s.status = "" }
+        .Found { consoles } => {
+            s.setup.misses = if consoles.is_empty() { s.setup.misses + 1 } else { 0 }
+            // One lost packet should not make a card vanish.
+            if !consoles.is_empty() || s.setup.misses >= 3 { s.setup.consoles = consoles }
+            if s.setup.step == .Find && s.page == .Console { s.trouble = .None }
+        }
+        .Located { found } => s.choose(found)
+        .Moved { ip } => { s.settings.host = ip; s.unsaved = true }
+        .Paired { paired } => {
+            s.settings.host = s.setup.host.clone()
+            s.settings.paired = .Some(paired)
+            s.unsaved = true
+            s.setup.pin = ""
+            s.go_to(.Done)
+        }
+        .Trouble { cause, text } => s.went_wrong(cause, text)
+        .Searched => { s.setup.searching = false; s.setup.search_at = s.now_ms + 1000 }
         .Done => { s.busy = false; if s.playing { s.playing = false; s.stopping = false; s.status = "" } }
     }
 }

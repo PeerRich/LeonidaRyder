@@ -1,0 +1,61 @@
+/// Finds out the PSN Account ID by signing in to Sony the way its own Remote Play app does.
+namespace app
+
+/// Sony's published identity of the Remote Play app for Windows. These are the same for everybody and not a secret of the ryder.
+priv const PSN_CLIENT: str = "ba495a24-818c-472b-b12d-ff231c1b5745:mvaiZkRsAsI1IBkY"
+priv const PSN_TOKEN: str = "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/token"
+pub const PSN_REDIRECT: str = "https://remoteplay.dl.playstation.net/remoteplay/redirect"
+
+pub fn sign_in_url() -> str {
+    "https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code&client_id=ba495a24-818c-472b-b12d-ff231c1b5745&redirect_uri=$PSN_REDIRECT&scope=psn:clientapp&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal"
+}
+
+pub struct Request { pub url: str, pub form: str = "" }
+
+pub fn authorization() -> str { "Basic ${std.enc.base64_str(std.bytes.of_str(PSN_CLIENT), .Standard)}" }
+
+priv fn plain(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 95 || b == 126 }
+
+/// The one-time code in the address Sony leads back to, wherever it stands in pasted text.
+pub fn redirect_code(text: str) -> Option<str> {
+    let at = text.find(PSN_REDIRECT) catch { _ => return .None }
+    let rest = text[at + PSN_REDIRECT.len()..text.len()]
+    if !rest.starts_with("?") && !rest.starts_with("/?") { return .None }
+    let start = rest.find("?code=") catch { _ => rest.find("&code=") catch { _ => return .None } }
+    let code: Vec<u8> = []
+    // Percent signs stay: the code goes back to Sony spelled the way it came.
+    for b in std.bytes.of_str(rest[start + 6..rest.len()]) {
+        if !plain(b) && b != 37 { break }
+        code.push(b)
+    }
+    if code.is_empty() || code.len() > 512 { return .None }
+    .Some(std.text.from_utf8_lossy(code))
+}
+
+/// Trades the code for a token.
+pub fn token_request(code: str) -> Request {
+    Request { url: PSN_TOKEN, form: "grant_type=authorization_code&code=$code&redirect_uri=$PSN_REDIRECT&" }
+}
+
+/// A text or number in a JSON object.
+priv fn json_value(json: str, name: str) -> Option<str> {
+    let doc = std.json.Value.parse(json) catch { _ => return .None }
+    let v = doc.get(name) catch { _ => return .None }
+    if v.as_str() is .Some(s) { return .Some(s) }
+    if v.as_u64() is .Some(n) { return .Some("$n") }
+    .None
+}
+
+/// Asks who the token belongs to. The token is not kept.
+pub fn account_request(answer: str) -> Option<Request> {
+    let token = json_value(answer, "access_token")?
+    if token.is_empty() || token.len() > 2048 { return .None }
+    for b in std.bytes.of_str(token) { if !plain(b) { return .None } }
+    .Some(Request { url: "$PSN_TOKEN/$token" })
+}
+
+/// The Account ID in base64, from Sony's description of the token.
+pub fn account_of(answer: str) -> Option<str> {
+    let id = rp.parse_account_id(json_value(answer, "user_id")?)?
+    .Some(std.enc.base64_str(id, .Standard))
+}

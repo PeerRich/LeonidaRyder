@@ -59,7 +59,7 @@ priv fn sticks(mut v: ui.View<Msg>, s: App) {
 }
 
 priv fn messages(mut v: ui.View<Msg>, s: App) {
-    if !s.trouble.is_empty() { text_as(mut v, "trouble", s.trouble, 13.0, ui.FACE_MEDIUM, PINK_LIGHT) }
+    trouble_card(mut v, s, .Fill)
     if !s.status.is_empty() { text_as(mut v, "status", s.status, 13.0, ui.FACE_MEDIUM, MINT) }
 }
 
@@ -199,45 +199,6 @@ priv fn lean_page(mut v: ui.View<Msg>, s: App) {
     soft(mut v, "how", "Sit the way you ryde, look at the screen, then press Calibrate Center. G does the same while you ryde.")
 }
 
-priv fn console_page(mut v: ui.View<Msg>, s: App) {
-    v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-        title(mut v, "title", "PS5")
-        v.spacer("gap", .Fill, fixed(1.0))
-        if s.settings.paired is .Some(_) { button(mut v, "wake", "Wake PS5", .Plain, .Wake) }
-        button(mut v, "search", "Search", .Plain, .Search)
-    }
-    messages(mut v, s)
-    v.row("main", ui.Box { gap: 12.0 }) { mut v =>
-        panel(mut v, "pair", if s.settings.paired is .Some(_) { "Paired" } else { "Pair with your PS5" }, .Fill) { mut v =>
-            for i in 0..s.consoles.len() {
-                let c = s.consoles[i]
-                v.row_ix(i, ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    v.col("what", ui.Box { gap: 2.0 }) { mut v =>
-                        body(mut v, "name", c.name)
-                        soft(mut v, "state", "${c.ip}  ${if c.resting { "in rest mode" } else if c.game.is_empty() { "on" } else { c.game }}")
-                    }
-                    button(mut v, "use", "Use this one", if c.ip == s.settings.host { .Chosen } else { .Plain }, .Choose { ip: c.ip.clone() })
-                }
-            }
-            entry(mut v, "host", "PS5 address", "Search, or type it: 192.168.1.20", s.settings.host, 340.0) { move t => Msg.Host { text: t } }
-            if s.settings.paired is .Some(p) {
-                body(mut v, "paired", "This Mac is paired with ${p.name}.")
-                button(mut v, "forget", "Forget this pairing", .Plain, .Forget)
-            } else {
-                entry(mut v, "account", "PSN Account ID (not your online ID)", "Such as 1a2B3c4D5e8=", s.settings.account_id, 340.0) { move t => Msg.Account { text: t } }
-                entry(mut v, "pin", "PIN from Settings, System, Remote Play, Link Device", "8 digits", s.pin, 340.0) { move t => Msg.Pin { text: t } }
-                button(mut v, "go", if s.busy { "Working…" } else { "Pair" }, .Main, .Pair)
-            }
-        }
-        panel(mut v, "stream", "Picture", fixed(372.0)) { mut v =>
-            body(mut v, "size", "${s.settings.video.width} × ${s.settings.video.height}, ${s.settings.video.fps} frames per second")
-            dial(mut v, s, .Bitrate, "Bitrate", "Mbit/s", 2.0, 30.0, 1.0, 340.0)
-            toggle(mut v, "codec", "H.265 (off uses H.264)", s.settings.video.codec is .H265, .Codec)
-            entry(mut v, "code", "Login passcode, if your PS5 account has one", "None", s.settings.passcode, 340.0) { move t => Msg.Passcode { text: t } }
-        }
-    }
-}
-
 priv fn tuning_page(mut v: ui.View<Msg>, s: App) {
     v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
         title(mut v, "title", "Tuning")
@@ -344,7 +305,8 @@ priv fn lamp(mut v: ui.View<Msg>, key: str, label: str, on: bool) {
 priv fn side_bar(mut v: ui.View<Msg>, s: App) {
     let st = v.style(ui.Style { bg: .Some(ink(PANEL)) })
     v.col("side", ui.Box { w: fixed(196.0), h: .Fill, gap: 6.0, pad: ui.Insets { left: 14.0, top: 46.0, right: 14.0, bottom: 18.0 }, style: st }) { mut v =>
-        text_as(mut v, "name", "LeonidaRyder", 18.0, ui.FACE_BOLD, PINK)
+        // Below the window's own buttons, in line with the words of the menu.
+        v.row("brand", ui.Box { pad: ui.Insets.xy(10.0, 0.0) }) { mut v => logo(mut v, "logo", 148.0) }
         v.spacer("under", .Fill, fixed(10.0))
         for p in PAGES {
             let on = s.page == p.0

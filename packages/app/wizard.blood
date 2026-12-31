@@ -1,0 +1,182 @@
+/// Setting up a PS5 step by step: find it, sign in, enter the PIN. No I/O here either.
+namespace app
+
+@derive(Copy, Eq, Show)
+pub enum Step { Find, SignIn, Pin, Done }
+
+/// Where signing in to Sony stands.
+@derive(Copy, Eq, Show)
+pub enum Signing {
+    No
+    /// Sony's page is open in our window.
+    Window
+    /// Sony's page is open in the usual browser; its last address has to be pasted.
+    Browser
+    /// Trading the code for a token.
+    Token
+    /// Asking whose token it is.
+    Account
+}
+
+/// Something for the web shim to do.
+@derive(Eq, Show)
+pub enum Errand { Open, Browse, Close, Ask { url: str, form: str } }
+
+/// A problem in words for someone who has never heard of ports or tokens.
+@derive(Eq, Show)
+pub struct Trouble { pub title: str, pub help: str }
+
+pub struct Setup {
+    pub step: Step = .Find
+    /// The console being set up; it replaces the saved one only once pairing worked.
+    pub host: str = ""
+    pub name: str = ""
+    /// Disclosures: typing the address, typing the Account ID, picture settings.
+    pub by_address: bool = false
+    pub by_hand: bool = false
+    pub advanced: bool = false
+    pub signing: Signing = .No
+    pub paste: str = ""
+    pub pin: str = ""
+    pub consoles: Vec<rp.Found> = []
+    pub searching: bool = false
+    pub search_at: u64 = 0
+    /// Searches in a row that found nothing.
+    pub misses: u64 = 0
+    /// The PS5 asked for the login passcode.
+    pub passcode: bool = false
+    pub focus: bool = false
+}
+
+/// The first thing that is still missing.
+pub fn next_step(s: Settings) -> Step {
+    if s.paired is .Some(_) { .Done } else if s.host.is_empty() { .Find } else if rp.parse_account_id(s.account_id) is .None { .SignIn } else { .Pin }
+}
+
+pub fn friendly(cause: rp.Cause, text: str) -> Trouble {
+    match cause {
+        .Address => Trouble { title: "That doesn't look like an address", help: "It should be four numbers with dots, such as 192.168.1.20. On the PS5, look under Settings > Network > View Connection Status." }
+        .Blocked => Trouble { title: "This Mac can't search your network", help: "Check that Wi-Fi is on. Then open System Settings > Privacy & Security > Local Network and turn on LeonidaRyder." }
+        .Unreachable => Trouble { title: "Your PS5 isn't on the same Wi-Fi", help: "Turn the PS5 on and connect it to the same home network as this Mac. A guest Wi-Fi often keeps devices apart." }
+        .Resting => Trouble { title: "Your PS5 is asleep", help: "Press the PS button on its controller. Once the PS5 is paired, Start Ryde can wake it for you." }
+        .RemotePlayOff => Trouble { title: "Remote Play is turned off", help: "On the PS5, open Settings > System > Remote Play and turn on Enable Remote Play." }
+        .NotWaiting => Trouble { title: "Your PS5 isn't showing a PIN", help: "On the PS5, open Settings > System > Remote Play. Turn on Enable Remote Play, then choose Link Device and leave the PIN on the screen." }
+        .PinRefused => Trouble { title: "PIN expired, get a new one", help: "PINs only last a few minutes. On the PS5, go back, choose Link Device again and type the new number." }
+        .AccountUnknown => Trouble { title: "This PS5 doesn't know your account", help: "Sign in with the same PlayStation account that is signed in on the PS5." }
+        .InUse => Trouble { title: "Someone is already using Remote Play", help: "Close Remote Play on the other phone, tablet or computer, then try again." }
+        .Version => Trouble { title: "Your PS5 needs an update", help: "On the PS5, open Settings > System > System Software and install the update. Then look for a newer LeonidaRyder too." }
+        .PairAgain => Trouble { title: "Your PS5 forgot this Mac", help: "Set it up again on the PS5 page. It takes a minute." }
+        .PasscodeNeeded => Trouble { title: "Your PS5 asks for a passcode", help: "It's the 4-digit login passcode you type on the PS5 when you choose your user." }
+        .PasscodeWrong => Trouble { title: "That passcode is wrong", help: "Type the 4 digits you use on the PS5 when you choose your user." }
+        .Other => Trouble { title: "That didn't work", help: text.clone() }
+    }
+}
+
+/// Only digits, at most eight. A pasted "1234 5678" works too.
+pub fn pin_digits(text: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(text) { if b >= 48 && b <= 57 && out.len() < 8 { out.push(b) } }
+    std.text.from_utf8_slice(out) ?? ""
+}
+
+pub fn App.go_to(mut s: App, step: Step) {
+    if s.setup.signing != .No { s.errands.push(.Close) }
+    s.setup.signing = .No
+    s.setup.paste = ""
+    s.setup.step = step
+    s.setup.focus = step == .Pin
+    s.setup.search_at = 0
+    s.trouble = .None
+    s.status = ""
+}
+
+/// While the first step is open, the network is searched again and again.
+pub fn App.look_around(mut s: App) {
+    if s.page != .Console || s.setup.step != .Find || s.setup.searching || s.busy || s.now_ms < s.setup.search_at { return }
+    s.setup.searching = true
+    s.jobs.push(.Search)
+}
+
+pub fn App.choose(mut s: App, f: rp.Found) {
+    s.setup.host = f.ip.clone()
+    s.setup.name = f.name.clone()
+    if s.settings.paired is .Some(p) {
+        // The one we know already: nothing left to set up.
+        if p.mac == f.mac { s.settings.host = f.ip.clone(); s.unsaved = true; s.go_to(.Done); return }
+    } else { s.settings.host = f.ip.clone(); s.unsaved = true }
+    s.go_to(if rp.parse_account_id(s.settings.account_id) is .None { .SignIn } else { .Pin })
+}
+
+priv fn App.sign_in_failed(mut s: App, title: str, help: str) {
+    s.setup.signing = .No
+    s.setup.paste = ""
+    s.status = ""
+    s.trouble = .Some(Trouble { title: title.clone(), help: help.clone() })
+}
+
+priv fn App.use_code(mut s: App, code: str) {
+    let r = token_request(code)
+    s.setup.signing = .Token
+    s.setup.paste = ""
+    s.trouble = .None
+    s.status = "Getting your account ID"
+    s.errands.push(.Ask { url: r.url, form: r.form })
+}
+
+/// The address from the browser. Anything else is left standing so that it can be corrected.
+pub fn App.pasted(mut s: App, text: str) {
+    s.setup.paste = text.clone()
+    if s.setup.signing != .Browser { return }
+    if redirect_code(text) is .Some(code) { s.use_code(code) }
+}
+
+/// Takes in what the web shim reports.
+pub fn App.hear_web(mut s: App, event: str) {
+    let f = event.splitn("\t", 3)
+    let kind = f[0].clone()
+    let now = s.setup.signing
+    if kind == "redirect" && f.len() >= 2 && now == .Window {
+        if redirect_code(f[1]) is .Some(code) { s.use_code(code) } else { s.sign_in_failed("Sony didn't finish the sign-in", "Try once more. If it happens again, use your browser instead.") }
+    } else if kind == "closed" && now == .Window {
+        s.setup.signing = .No
+    } else if kind == "failed" && now == .Window {
+        s.errands.push(.Close)
+        s.sign_in_failed("Sony's page didn't open", "Check that this Mac is online, then try again.")
+    } else if kind == "offline" && (now == .Token || now == .Account) {
+        s.sign_in_failed("Lost the connection to Sony", "Check that this Mac is online, then sign in again.")
+    } else if kind == "answer" && f.len() == 3 && (now == .Token || now == .Account) {
+        let body = if f[1] == "200" { f[2].clone() } else { "" }
+        if now == .Token {
+            if account_request(body) is .Some(r) { s.setup.signing = .Account; s.errands.push(.Ask { url: r.url, form: r.form }); return }
+        } else if account_of(body) is .Some(id) {
+            s.settings.account_id = id
+            s.unsaved = true
+            s.go_to(.Pin)
+            return
+        }
+        s.sign_in_failed("Sony didn't give us your account ID", "Try once more. You can also choose Enter manually.")
+    }
+}
+
+pub fn App.pair(mut s: App) {
+    let account = rp.parse_account_id(s.settings.account_id)
+    let pin = rp.parse_pin(s.setup.pin)
+    if account is .Some(a) {
+        if pin is .Some(p) { s.ask("Pairing with your PS5", .Pair { host: s.setup.host.clone(), account: a, pin: p }) }
+        else { s.trouble = .Some(Trouble { title: "The PIN has 8 digits", help: "Type the whole number your PS5 shows under Link Device." }); s.setup.focus = true }
+    } else { s.go_to(.SignIn) }
+}
+
+/// A failed job, in friendly words and at the step where it can be put right.
+pub fn App.went_wrong(mut s: App, cause: rp.Cause, text: str) {
+    match cause {
+        .PinRefused => { s.setup.pin = ""; s.setup.focus = true }
+        .AccountUnknown => { if s.setup.step == .Pin { s.go_to(.SignIn) } }
+        .PasscodeNeeded => { s.page = .Console; s.setup.step = .Done; s.setup.passcode = true; s.settings.passcode = "" }
+        .PasscodeWrong => { s.page = .Console; s.setup.step = .Done; s.setup.passcode = true; s.settings.passcode = "" }
+        .PairAgain => { s.page = .Console; s.go_to(.Find) }
+        _ => {}
+    }
+    s.status = ""
+    s.trouble = .Some(friendly(cause, text))
+}

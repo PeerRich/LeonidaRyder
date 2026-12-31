@@ -1,0 +1,177 @@
+namespace app
+
+const TEST_ID: str = "782riWdFIwE="
+
+fn ps5(ip: str, mac: str, resting: bool) -> rp.Found { rp.Found { ip: ip.clone(), name: "Living Room", mac: mac.clone(), resting, game: "" } }
+fn keys(mac: str) -> rp.Paired { rp.Paired { name: "Living Room", mac: mac.clone(), regist_key: "aa", rp_key: "bb" } }
+fn titled(s: App, title: str) -> bool { s.trouble is .Some(t) && t.title == title }
+
+fn at_pin() -> App {
+    let s = App { page: .Console }
+    s.on(.Choose { found: ps5("10.0.0.5", "ab", false) })
+    s.on(.Account { text: TEST_ID })
+    s.on(.UseAccount)
+    s
+}
+
+test "wizard: from an empty start to paired and connected" {
+    let s = App { page: .Console }
+    assert next_step(s.settings) == .Find
+    s.look_around()
+    assert s.jobs.len() == 1 && s.jobs[0] is .Search && s.setup.searching
+    s.look_around()
+    assert s.jobs.len() == 1
+    s.hear(.Found { consoles: [ps5("10.0.0.5", "ab", false)] })
+    s.hear(.Searched)
+    s.on(.Choose { found: s.setup.consoles[0].clone() })
+    assert s.setup.step == .SignIn && s.settings.host == "10.0.0.5"
+
+    s.on(.SignIn)
+    assert s.errands.view_of() == [Errand.Open]
+    s.hear_web("redirect\t$PSN_REDIRECT?code=v3.AbC123&cid=1")
+    assert s.setup.signing == .Token && s.errands.len() == 2
+    s.hear_web("answer\t200\t{\"access_token\":\"1a2b-3c\",\"token_type\":\"bearer\"}")
+    assert s.setup.signing == .Account
+    s.hear_web("answer\t200\t{\"user_id\":\"81985529216486895\",\"online_id\":\"x\"}")
+    assert s.setup.step == .Pin && s.settings.account_id == TEST_ID && s.setup.focus && s.setup.signing == .No
+
+    s.on(.Pin { text: "1234 56789" })
+    assert s.setup.pin == "12345678"
+    s.jobs.clear()
+    s.on(.Pair)
+    assert s.busy && s.jobs.len() == 1 && s.jobs[0] is .Pair { host, pin, .. } && host == "10.0.0.5" && pin == 12345678
+    s.hear(.Paired { paired: keys("ab") })
+    s.hear(.Done)
+    assert s.setup.step == .Done && next_step(s.settings) == .Done && s.setup.pin.is_empty() && !s.busy
+    s.on(.Start)
+    assert s.playing && s.jobs.len() == 2 && s.jobs[1] is .Play { wake, .. } && wake
+    s.on(.Start)
+    assert s.jobs.len() == 2
+}
+
+test "wizard: it resumes at the first thing that is missing" {
+    assert next_step(Settings { host: "10.0.0.5" }) == .SignIn
+    assert next_step(Settings { host: "10.0.0.5", account_id: "my name" }) == .SignIn
+    assert next_step(Settings { host: "10.0.0.5", account_id: TEST_ID }) == .Pin
+    assert next_step(Settings { account_id: TEST_ID }) == .Find
+    let s = App {}
+    s.on(.Start)
+    assert s.page == .Console && s.setup.step == .Find && !s.playing
+}
+
+test "wizard: consoles survive one lost answer, and searching stops elsewhere" {
+    let s = App { page: .Console }
+    s.hear(.Found { consoles: [ps5("10.0.0.5", "ab", false)] })
+    s.hear(.Found { consoles: [] })
+    assert s.setup.consoles.len() == 1
+    s.hear(.Found { consoles: [] })
+    s.hear(.Found { consoles: [] })
+    assert s.setup.consoles.is_empty() && s.setup.misses == 3
+    s.page = .Ryde
+    s.look_around()
+    s.page = .Console
+    s.setup.step = .Pin
+    s.look_around()
+    assert s.jobs.is_empty()
+}
+
+test "wizard: choosing another PS5 keeps the old pairing until the new one works" {
+    let s = App { page: .Console, settings: Settings { host: "10.0.0.5", account_id: TEST_ID, paired: .Some(keys("ab")) } }
+    s.on(.To { step: .Find })
+    s.on(.Choose { found: ps5("10.0.0.9", "cd", false) })
+    assert s.setup.step == .Pin && s.settings.host == "10.0.0.5"
+    s.on(.To { step: .Find })
+    // The one we have, at a new address
+    s.on(.Choose { found: ps5("10.0.0.7", "ab", true) })
+    assert s.setup.step == .Done && s.settings.host == "10.0.0.7"
+}
+
+test "wizard: the browser way takes the pasted address and nothing else" {
+    let s = App { page: .Console }
+    s.setup.step = .SignIn
+    s.on(.Browser)
+    assert s.errands.view_of() == [Errand.Close, Errand.Browse]
+    s.on(.Paste { text: "https://www.playstation.com" })
+    assert s.setup.signing == .Browser && s.setup.paste == "https://www.playstation.com"
+    s.on(.Paste { text: " $PSN_REDIRECT?code=v3.AbC&cid=2 " })
+    assert s.setup.signing == .Token
+    assert s.errands[2] is .Ask { url, form } && url.starts_with("https://auth.api.sonyentertainmentnetwork.com/") && form.contains("&code=v3.AbC&")
+}
+
+test "wizard: failed sign-ins say so and can be tried again" {
+    for e in ["redirect\t$PSN_REDIRECT?error=access_denied", "failed\tno network"] {
+        let s = App { page: .Console }
+        s.on(.SignIn)
+        s.hear_web(e)
+        assert s.trouble is .Some(_) && s.setup.signing == .No
+    }
+    for e in ["offline\ttimed out", "answer\t400\t{\"error\":\"invalid_grant\"}", "answer\t200\tnot json", "answer\t200\t{}"] {
+        let s = App { page: .Console }
+        s.on(.SignIn)
+        s.hear_web("redirect\t$PSN_REDIRECT?code=abc")
+        s.hear_web(e)
+        assert s.trouble is .Some(_) && s.setup.signing == .No && s.settings.account_id.is_empty()
+    }
+    // Closing the window is not an error, and late answers do nothing.
+    let s = App { page: .Console }
+    s.on(.SignIn)
+    s.hear_web("closed\t")
+    s.hear_web("answer\t200\t{\"user_id\":\"5\"}")
+    s.hear_web("redirect\t$PSN_REDIRECT?code=abc")
+    s.hear_web("")
+    assert s.trouble is .None && s.setup.signing == .No && s.settings.account_id.is_empty()
+}
+
+test "sign-in: the code is found in a redirect address only" {
+    assert redirect_code("$PSN_REDIRECT?code=v3.a-B_c~1&cid=9") == .Some("v3.a-B_c~1")
+    assert redirect_code("$PSN_REDIRECT/?cid=9&code=xyz#top") == .Some("xyz")
+    assert redirect_code("Copied: $PSN_REDIRECT?code=xyz\n") == .Some("xyz")
+    assert redirect_code("$PSN_REDIRECT?code=a%2Fb&x=1") == .Some("a%2Fb")
+    for bad in ["", "code=xyz", "https://example.com/?code=xyz", PSN_REDIRECT, "$PSN_REDIRECT?code=", "$PSN_REDIRECT?postcode=1", "${PSN_REDIRECT}ed?code=x"] {
+        assert redirect_code(bad) is .None
+    }
+}
+
+test "sign-in: the account ID is read from Sony's answer" {
+    assert account_of("{\"user_id\":\"81985529216486895\"}") == .Some(TEST_ID)
+    assert account_of("{\"user_id\":81985529216486895}") == .Some(TEST_ID)
+    for bad in ["", "[]", "{}", "{\"user_id\":\"\"}", "{\"user_id\":\"abc\"}", "{\"user_id\":null}"] { assert account_of(bad) is .None }
+    assert account_request("{\"access_token\":\"a/../b\"}") is .None
+    assert account_request("{\"access_token\":\"\"}") is .None
+}
+
+test "wizard: problems get friendly words and lead to the right step" {
+    let s = at_pin()
+    s.on(.Pin { text: "1234567" })
+    s.jobs.clear()
+    s.on(.Pair)
+    assert s.jobs.is_empty() && titled(s, "The PIN has 8 digits")
+    s.on(.Pin { text: "12345678" })
+    s.on(.Pair)
+    s.hear(.Trouble { cause: .PinRefused, text: "x" })
+    s.hear(.Done)
+    assert titled(s, "PIN expired, get a new one") && s.setup.pin.is_empty() && s.setup.step == .Pin && !s.busy
+    s.hear(.Trouble { cause: .Unreachable, text: "x" })
+    assert titled(s, "Your PS5 isn't on the same Wi-Fi")
+    s.hear(.Trouble { cause: .RemotePlayOff, text: "x" })
+    assert titled(s, "Remote Play is turned off")
+    s.hear(.Trouble { cause: .AccountUnknown, text: "x" })
+    assert s.setup.step == .SignIn && s.trouble is .Some(_)
+    // What we have no words for is shown as it is.
+    assert friendly(.Other, "HTTP 500").help == "HTTP 500"
+}
+
+test "wizard: the passcode is asked for only when the PS5 wants it" {
+    let s = App { settings: Settings { host: "10.0.0.5", account_id: TEST_ID, paired: .Some(keys("ab")) } }
+    s.setup.step = .Done
+    s.start(false)
+    assert s.jobs[0] is .Play { wake, .. } && !wake && !s.setup.passcode
+    s.hear(.Trouble { cause: .PasscodeNeeded, text: "x" })
+    s.hear(.Done)
+    assert s.setup.passcode && s.page == .Console && !s.playing
+    s.on(.Passcode { text: "1234" })
+    s.on(.Start)
+    assert s.jobs[1] is .Play { connect, .. } && connect.passcode == "1234" && !s.setup.passcode
+    s.hear(.Trouble { cause: .PasscodeWrong, text: "x" })
+    assert s.setup.passcode && s.settings.passcode.is_empty()
+}

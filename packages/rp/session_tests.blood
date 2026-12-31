@@ -37,7 +37,7 @@ test "account ID, PIN and answers are read strictly" {
 
 test "discovery answers and the wake-up credential" {
     let on = parse_discovery("10.0.0.5", "HTTP/1.1 200 Ok\nhost-id:1234\nhost-type:PS5\nhost-name:Living Room\nrunning-app-name:GTA\n")
-    assert on == .Some(Found { ip: "10.0.0.5", name: "Living Room", resting: false, game: "GTA" })
+    assert on == .Some(Found { ip: "10.0.0.5", name: "Living Room", mac: "1234", resting: false, game: "GTA" })
     let rest = parse_discovery("10.0.0.5", "HTTP/1.1 620 Server Standby\nhost-type:PS5\nhost-name:X\n")
     assert rest is .Some(r) && r.resting
     assert parse_discovery("10.0.0.5", "HTTP/1.1 200 Ok\nhost-type:PS4\n") is .None

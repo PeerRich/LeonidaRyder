@@ -2,18 +2,26 @@
 namespace app
 
 pub enum Job {
-    Discover { host: str }
+    /// Looks for consoles on the whole network.
+    Search
+    /// Looks at one address.
+    Locate { host: str }
     Pair { host: str, account: [u8; 8], pin: u32 }
     Wake { host: str, key: str }
-    Play { connect: rp.Connect }
+    Play { connect: rp.Connect, wake: bool }
 }
 
 pub enum News {
     Status { text: str }
     Found { consoles: Vec<rp.Found> }
+    Located { found: rp.Found }
+    /// The paired PS5 has a new address.
+    Moved { ip: str }
     Paired { paired: rp.Paired }
-    Trouble { text: str }
-    /// The job is over; the thread is free again.
+    Trouble { cause: rp.Cause, text: str }
+    /// A search is over.
+    Searched
+    /// Any other job is over; the thread is free again.
     Done
 }
 
@@ -35,21 +43,77 @@ layer rp.Rider.Session(move wheel: std.sync.Shared<std.sync.Mutex<Wheel>>, move 
     fn audio(format: rp.AudioFormat, frame: [u8]) { let _ = mac.Audio.play(frame, format.rate, format.channels, format.frame_size) }
 }
 
-priv const SEARCH_MS: u64 = 2500
+priv const SEARCH_MS: u64 = 1500
+priv const WAKE_MS: u64 = 45000
+
+/// The one console at `host`, if it answers.
+priv fn console_at(host: str) -> Option<rp.Found> needs { std.sys.Net, std.sys.Clock } fails { rp.Problem } {
+    let found = rp.discover(host, SEARCH_MS)?
+    if found.is_empty() { .None } else { .Some(found[0].clone()) }
+}
+
+/// A console that does not talk to us may still answer a search, which tells what is wrong.
+priv fn explain(p: rp.Problem, host: str, pairing: bool) -> rp.Problem needs { std.sys.Net, std.sys.Clock } {
+    if p.cause != .Unreachable && p.cause != .NotWaiting { return p.clone() }
+    let there = try console_at(host)
+    let cause: rp.Cause = if there is .Ok(.Some(f)) { if f.resting { .Resting } else if pairing { .NotWaiting } else { .RemotePlayOff } } else { .Unreachable }
+    rp.Problem { text: p.text.clone(), cause }
+}
+
+/// Finds the paired PS5, also at a new address, and wakes it if allowed. Answers with its address.
+priv fn get_ready(c: rp.Connect, wake: bool, news: std.sync.Sink<News>) -> str
+    needs { rp.Rider, std.sys.Net, std.sys.Clock } fails { rp.Problem }
+{
+    let host = c.host.clone()
+    let there = console_at(host)?
+    if there is .None {
+        for f in rp.discover("", SEARCH_MS)? {
+            if f.mac == c.paired.mac && !f.mac.is_empty() {
+                host = f.ip.clone()
+                let _ = news.try_send(News.Moved { ip: f.ip.clone() })
+                there = .Some(f.clone())
+            }
+        }
+    }
+    if there is .Some(f) && f.resting {
+        if !wake { fail rp.Problem { text: "The PS5 is in rest mode.", cause: .Resting } }
+        let _ = news.try_send(News.Status { text: "Waking your PS5. This takes about 20 seconds." })
+        let limit = std.sys.Clock.now() + WAKE_MS * 1000000
+        loop {
+            if rp.Rider.stopping() { return host }
+            rp.wake(host, c.paired.regist_key)?
+            if console_at(host)? is .Some(now) && !now.resting { break }
+            if std.sys.Clock.now() > limit { fail rp.Problem { text: "The PS5 did not wake up.", cause: .Resting } }
+            std.sys.Clock.sleep(std.time.millis(500))
+        }
+        // It answers searches a little before it takes connections.
+        std.sys.Clock.sleep(std.time.millis(3000))
+    }
+    host
+}
 
 priv fn carry_out(move job: Job, news: std.sync.Sink<News>)
     needs { rp.Rider, mac.Video, mac.Audio, std.sys.Net, std.sys.Clock, std.sys.Random } fails { rp.Problem }
 {
     match move job {
-        .Discover { host } => { let _ = news.try_send(News.Found { consoles: rp.discover(host, SEARCH_MS)? }) }
-        .Pair { host, account, pin } => { let _ = news.try_send(News.Paired { paired: rp.pair(host, account, pin)? }) }
+        .Search => { let _ = news.try_send(News.Found { consoles: rp.discover("", SEARCH_MS)? }) }
+        .Locate { host } => {
+            if console_at(host)? is .Some(found) { let _ = news.try_send(News.Located { found }) }
+            else { fail rp.Problem { text: "Nothing answered at $host.", cause: .Unreachable } }
+        }
+        .Pair { host, account, pin } => {
+            let paired = rp.pair(host, account, pin) catch { e => fail explain(e, host, true) }
+            let _ = news.try_send(News.Paired { paired })
+        }
         .Wake { host, key } => {
             rp.wake(host, key)?
-            let _ = news.try_send(News.Status { text: "Asked the PS5 to wake up. It takes about 20 seconds." })
+            let _ = news.try_send(News.Status { text: "Asked your PS5 to wake up. It takes about 20 seconds." })
         }
-        .Play { connect } => {
+        .Play { connect, wake } => {
             defer { mac.Video.close(); mac.Audio.close() }
-            rp.play(connect)?
+            connect.host = get_ready(connect, wake, news)?
+            if rp.Rider.stopping() { return }
+            rp.play(connect) catch { e => fail explain(e, connect.host, false) }
         }
     }
 }
@@ -60,7 +124,8 @@ pub fn work(jobs: std.sync.Channel<Job>, news: std.sync.Sink<News>)
 {
     loop {
         let job = jobs.recv() catch { _ => return }
-        carry_out(move job, news) catch { e => { let _ = news.try_send(News.Trouble { text: e.text.clone() }) } }
-        let _ = news.try_send(News.Done)
+        let over: News = if job is .Search { News.Searched } else { News.Done }
+        carry_out(move job, news) catch { e => { let _ = news.try_send(News.Trouble { cause: e.cause, text: e.text.clone() }) } }
+        let _ = news.try_send(move over)
     }
 }

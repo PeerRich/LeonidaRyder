@@ -1,0 +1,229 @@
+/// The PS5 page: one step at a time, in words that need no manual.
+namespace app
+
+priv const CARD_W: f32 = 640.0
+
+/// Where the PIN is typed, so that the step can start with the cursor in it.
+pub fn pin_field() -> ui.Id { ui.key("root").child("page").child("card").child("pin").child("digits") }
+
+priv fn big(mut v: ui.View<Msg>, key: str, text: str) { text_as(mut v, key, text, 20.0, ui.FACE_SEMIBOLD, CREAM) }
+priv fn words(mut v: ui.View<Msg>, key: str, text: str) { text_as(mut v, key, text, 14.0, ui.FACE_REGULAR, SOFT) }
+
+priv fn big_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(ink(PINK)), hover_bg: .Some(ink(PINK_LIGHT)), pressed_bg: .Some(ink(PINK_LIGHT)), color: .Some(ink(NIGHT))
+        radius: 10.0, pad: ui.Insets.xy(22.0, 12.0), font: font(15.0, ui.FACE_SEMIBOLD), focus_for: id
+    })
+    v.button_styled(key, label, st, move msg)
+}
+
+/// A line of text that shows or hides something.
+priv fn disclosure(mut v: ui.View<Msg>, key: str, label: str, open: bool, move msg: Msg) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ink(RAISED)), pressed_bg: .Some(ink(RAISED)), color: .Some(ink(SOFT)), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0), font: font(13.0, ui.FACE_MEDIUM), focus_for: id })
+    v.button_styled(key, "${if open { "▾" } else { "▸" }}  $label", st, move msg)
+}
+
+pub fn trouble_card(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
+    if s.trouble is .Some(t) {
+        let st = v.style(ui.Style { bg: .Some(ink(RAISED)), border: .Some(ink(PINK)), border_w: 1.5, radius: 12.0 })
+        v.col("trouble", ui.Box { w, gap: 4.0, pad: ui.Insets.all(14.0), style: st }) { mut v =>
+            text_as(mut v, "title", t.title, 15.0, ui.FACE_SEMIBOLD, PINK_LIGHT)
+            text_as(mut v, "help", t.help, 13.0, ui.FACE_REGULAR, CREAM)
+        }
+    }
+}
+
+priv fn progress(mut v: ui.View<Msg>, s: App) {
+    let at: u64 = match s.setup.step { .Find => 0, .SignIn => 1, .Pin => 2, .Done => 3 }
+    v.row("steps", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+        let names: [str; 3] = ["Find your PS5", "Sign in", "Enter the PIN"]
+        for i in 0..3u64 {
+            if i > 0 {
+                let line = v.style(ui.Style { bg: .Some(ink(if i <= at { MINT } else { EDGE })), radius: 1.0 })
+                v.rect("line$i", ui.Box { w: fixed(36.0), h: fixed(2.0), style: line })
+            }
+            let dot = v.style(ui.Style { bg: .Some(ink(if i < at { MINT } else if i == at { PINK } else { RAISED })), radius: 13.0 })
+            v.row("dot$i", ui.Box { w: fixed(26.0), h: fixed(26.0), align: .Center, justify: .Center, style: dot }) { mut v =>
+                text_as(mut v, "n", if i < at { "✓" } else { "${i + 1}" }, 13.0, ui.FACE_BOLD, if i <= at { NIGHT } else { SOFT })
+            }
+            text_as(mut v, "name$i", names[i], 13.0, if i == at { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, if i == at { CREAM } else { SOFT })
+        }
+    }
+}
+
+/// A big card that can be clicked anywhere, with room for a button of its own on the right.
+priv fn console_card(mut v: ui.View<Msg>, s: App, i: u64, f: rp.Found) {
+    let ours = s.settings.paired is .Some(p) && p.mac == f.mac
+    let base = v.style(ui.Style { bg: .Some(ink(RAISED)), radius: 12.0 })
+    v.row_ix(i, ui.Box { style: base, align: .Center }) { mut v =>
+        v.stack("choose", ui.Box { h: fixed(72.0) }) { mut v =>
+            v.row("look", ui.Box { h: .Fill, gap: 14.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+                let lamp_st = v.style(ui.Style { bg: .Some(ink(if f.resting { PINK_LIGHT } else { MINT })), radius: 6.0 })
+                v.rect("lamp", ui.Box { w: fixed(12.0), h: fixed(12.0), style: lamp_st })
+                v.col("words", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
+                    text_as(mut v, "name", f.name, 17.0, ui.FACE_SEMIBOLD, CREAM)
+                    words(mut v, "state", if f.resting && !ours { "Asleep. Press the PS button on its controller." } else if f.resting { "Asleep" } else if f.game.is_empty() { "On" } else { "On, playing ${f.game}" })
+                }
+            }
+            let id = v.scope_id().child("hit")
+            let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(EDGE, 0.45)), pressed_bg: .Some(ui.Color.from_rgb(EDGE, 0.7)), radius: 12.0, focus_for: id })
+            v.button_box("hit", "", .Fill, .Fill, hit, .Choose { found: f.clone() })
+            v.describe_label("${f.name}, ${if f.resting { "asleep" } else { "on" }}")
+        }
+        // Waking needs the key from pairing, so a new console cannot be woken from here.
+        if f.resting && ours {
+            v.row("side", ui.Box { w: .Hug, pad: ui.Insets.xy(16.0, 0.0) }) { mut v => button(mut v, "wake", "Wake", .Main, .Wake) }
+        }
+    }
+}
+
+priv fn find_step(mut v: ui.View<Msg>, s: App) {
+    big(mut v, "big", "Find your PS5")
+    words(mut v, "words", "Turn on your PS5. It has to be on the same Wi-Fi or router as this Mac.")
+    for i in 0..s.setup.consoles.len() { console_card(mut v, s, i, s.setup.consoles[i]) }
+    if s.setup.consoles.is_empty() {
+        let st = v.style(ui.Style { border: .Some(ink(EDGE)), border_w: 1.0, radius: 12.0 })
+        v.col("empty", ui.Box { h: fixed(72.0), gap: 3.0, align: .Center, justify: .Center, style: st }) { mut v =>
+            text_as(mut v, "a", if s.setup.misses < 3 { "Looking for your PS5…" } else { "No PS5 found yet, still looking…" }, 15.0, ui.FACE_MEDIUM, CREAM)
+            if s.setup.misses >= 3 { words(mut v, "b", "Is it on, and on the same Wi-Fi? If macOS asked about the local network, choose Allow.") }
+        }
+    } else { words(mut v, "pick", "Click yours to continue.") }
+    disclosure(mut v, "more", "Can't find it?", s.setup.by_address, .ByAddress)
+    if s.setup.by_address {
+        words(mut v, "where", "On the PS5, open Settings > Network > View Connection Status and type its IPv4 Address here.")
+        v.row("typed", ui.Box { gap: 10.0, align: .End }) { mut v =>
+            entry(mut v, "host", "PS5 address", "192.168.1.20", s.setup.host, 260.0) { move t => Msg.Host { text: t } }
+            button(mut v, "go", if s.busy { "Looking…" } else { "Continue" }, .Main, .Locate)
+        }
+    }
+}
+
+priv fn sign_in_step(mut v: ui.View<Msg>, s: App) {
+    big(mut v, "big", "Sign in with PlayStation")
+    if s.setup.signing == .Token || s.setup.signing == .Account {
+        words(mut v, "wait", "Almost done. Getting your account ID from Sony…")
+        return
+    }
+    if s.setup.signing == .Browser {
+        words(mut v, "w1", "1.  Sign in on the page that opened in your browser.")
+        words(mut v, "w2", "2.  When the page only says \"redirect\", click the browser's address bar and copy everything in it.")
+        words(mut v, "w3", "3.  Come back and paste it here. We take it from there.")
+        entry(mut v, "paste", "Copied address", "https://remoteplay.dl.playstation.net/…", s.setup.paste, CARD_W - 48.0) { move t => Msg.Paste { text: t } }
+        if !s.setup.paste.is_empty() { text_as(mut v, "hint", "That isn't the right address yet. It starts with remoteplay.dl.playstation.net and contains the word code.", 13.0, ui.FACE_REGULAR, PINK_LIGHT) }
+        v.row("again", ui.Box { gap: 10.0 }) { mut v =>
+            button(mut v, "open", "Open the page again", .Plain, .Browser)
+            button(mut v, "cancel", "Cancel", .Plain, .CancelSignIn)
+        }
+        return
+    }
+    words(mut v, "words", "Your PS5 only accepts players it knows, so it needs your PlayStation account. You sign in on Sony's own page. We never see your password and only keep your account ID.")
+    if s.setup.signing == .Window {
+        words(mut v, "wait", "Sign in in the window that opened. It closes by itself when you are done.")
+        button(mut v, "cancel", "Cancel", .Plain, .CancelSignIn)
+    } else { big_button(mut v, "go", "Sign in with PlayStation", .SignIn) }
+    disclosure(mut v, "browser", "Page not working? Use your browser instead", false, .Browser)
+    disclosure(mut v, "hand", "Enter manually", s.setup.by_hand, .ByHand)
+    if s.setup.by_hand {
+        words(mut v, "what", "This is the account ID, not the online ID your friends see.")
+        v.row("typed", ui.Box { gap: 10.0, align: .End }) { mut v =>
+            entry(mut v, "account", "PSN Account ID", "1a2B3c4D5e8=", s.settings.account_id, 260.0) { move t => Msg.Account { text: t } }
+            button(mut v, "use", "Continue", .Main, .UseAccount)
+        }
+    }
+}
+
+/// Eight boxes that show the digits, under one invisible text field that takes them.
+priv fn pin_boxes(mut v: ui.View<Msg>, pin: str) {
+    let (w, h, gap): (f32, f32, f32) = (52.0, 64.0, 10.0)
+    let field = v.scope_id().child("pin").child("digits")
+    let wide = w * 8.0 + gap * 7.0
+    v.stack("pin", ui.Box { w: fixed(wide), h: fixed(h) }) { mut v =>
+        v.row("boxes", ui.Box { h: .Fill, gap }) { mut v =>
+            for i in 0..8u64 {
+                let next = i == pin.len()
+                let st = v.style(ui.Style { bg: .Some(ink(NIGHT)), border: .Some(ink(if next { PINK } else { EDGE })), border_w: if next { 2.0 } else { 1.0 }, radius: 10.0 })
+                v.row_ix(i, ui.Box { w: fixed(w), h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+                    if i < pin.len() { text_as(mut v, "d", pin[i..i + 1], 30.0, ui.FACE_SEMIBOLD, CREAM) }
+                }
+            }
+        }
+        let clear = ui.Color.clear()
+        let st = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), caret_ink: .Some(clear), font: font(6.0, ui.FACE_REGULAR), focus_for: field, radius: 10.0 })
+        v.field("digits", "", pin, ui.FieldSpec { w: .Fill, h: fixed(h), style: st }) { move t => Msg.Pin { text: t } }
+        v.describe_label("8-digit PIN")
+    }
+}
+
+priv fn pin_step(mut v: ui.View<Msg>, s: App) {
+    big(mut v, "big", "Enter the PIN from your PS5")
+    words(mut v, "words", "On the PS5, open:")
+    v.row("path", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        let names: [str; 4] = ["Settings", "System", "Remote Play", "Link Device"]
+        for i in 0..4u64 {
+            if i > 0 { text_as(mut v, "to$i", "›", 18.0, ui.FACE_BOLD, SOFT) }
+            let chip = v.style(ui.Style { bg: .Some(ink(if i == 3 { SOFT } else { RAISED })), radius: 8.0 })
+            v.row("chip$i", ui.Box { w: .Hug, pad: ui.Insets.xy(12.0, 7.0), style: chip }) { mut v =>
+                text_as(mut v, "t", names[i], 14.0, ui.FACE_SEMIBOLD, if i == 3 { NIGHT } else { CREAM })
+            }
+        }
+    }
+    words(mut v, "on", "If Link Device is grey, turn on Enable Remote Play first. Leave the PIN on the TV while you type it here:")
+    pin_boxes(mut v, s.setup.pin)
+    if s.busy { words(mut v, "wait", "Pairing with your PS5…") } else if s.setup.pin.len() == 8 { big_button(mut v, "go", "Pair", .Pair) } else { words(mut v, "left", "${8 - s.setup.pin.len()} digits to go") }
+    v.on_key(.Enter, ui.Mods {}, .Pair)
+}
+
+priv fn done_step(mut v: ui.View<Msg>, s: App, p: rp.Paired) {
+    v.row("top", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+        let disc = v.style(ui.Style { bg: .Some(ink(MINT)), radius: 26.0 })
+        v.row("tick", ui.Box { w: fixed(52.0), h: fixed(52.0), align: .Center, justify: .Center, style: disc }) { mut v => text_as(mut v, "t", "✓", 28.0, ui.FACE_BOLD, NIGHT) }
+        v.col("said", ui.Box { gap: 3.0 }) { mut v =>
+            big(mut v, "big", "You're ready to Ryde")
+            words(mut v, "words", "This Mac is paired with ${p.name}.")
+        }
+    }
+    if s.setup.passcode {
+        words(mut v, "ask", "Your PS5 asks for the 4-digit passcode of your PlayStation user.")
+        v.row("code", ui.Box { gap: 10.0, align: .End }) { mut v =>
+            entry(mut v, "passcode", "Login passcode", "4 digits", s.settings.passcode, 160.0) { move t => Msg.Passcode { text: t } }
+            button(mut v, "go", "Continue", .Main, .Start)
+        }
+    } else { big_button(mut v, "start", "Start Ryde", .Start) }
+    toggle(mut v, "auto", "Connect by itself when LeonidaRyder opens", s.settings.auto_connect, .AutoConnect)
+    v.row("more", ui.Box { gap: 10.0 }) { mut v =>
+        button(mut v, "wake", "Wake PS5", .Plain, .Wake)
+        button(mut v, "other", "Set up a different PS5", .Plain, .To { step: .Find })
+    }
+}
+
+priv fn console_page(mut v: ui.View<Msg>, s: App) {
+    title(mut v, "title", "Your PS5")
+    progress(mut v, s)
+    trouble_card(mut v, s, fixed(CARD_W))
+    if !s.status.is_empty() { text_as(mut v, "status", s.status, 13.0, ui.FACE_MEDIUM, MINT) }
+    let st = v.style(ui.Style { bg: .Some(ink(PANEL)), radius: 16.0 })
+    v.col("card", ui.Box { w: fixed(CARD_W), gap: 14.0, pad: ui.Insets.all(24.0), style: st }) { mut v =>
+        match s.setup.step {
+            .Find => find_step(mut v, s)
+            .SignIn => sign_in_step(mut v, s)
+            .Pin => pin_step(mut v, s)
+            .Done => { if s.settings.paired is .Some(p) { done_step(mut v, s, p) } }
+        }
+    }
+    v.row("under", ui.Box { w: fixed(CARD_W), gap: 10.0 }) { mut v =>
+        if s.setup.step == .SignIn { button(mut v, "back", "Back", .Plain, .To { step: .Find }) }
+        if s.setup.step == .Pin { button(mut v, "back", "Back", .Plain, .To { step: .SignIn }) }
+        if s.setup.step != .Done && s.settings.paired is .Some(_) { button(mut v, "keep", "Keep the PS5 I have", .Plain, .To { step: .Done }) }
+        v.spacer("gap", .Fill, fixed(1.0))
+        disclosure(mut v, "advanced", "Advanced", s.setup.advanced, .Advanced)
+    }
+    if s.setup.advanced {
+        panel(mut v, "stream", "Picture", fixed(CARD_W)) { mut v =>
+            body(mut v, "size", "${s.settings.video.width} × ${s.settings.video.height}, ${s.settings.video.fps} frames per second")
+            dial(mut v, s, .Bitrate, "Bitrate (lower it if the picture stutters)", "Mbit/s", 2.0, 30.0, 1.0, CARD_W - 32.0)
+            toggle(mut v, "codec", "H.265 (off uses H.264)", s.settings.video.codec is .H265, .Codec)
+        }
+    }
+}

@@ -30,7 +30,7 @@ priv fn session_nonce(c: Connect) -> [u8; 16] needs { std.sys.Net, std.sys.Clock
     defer std.sys.Net.close_quiet(move fd)
     let text = "GET /sie/ps5/rp/sess/init HTTP/1.1\r\nHost: ${c.host}:${c.session_port}\r\nUser-Agent: remoteplay Windows\r\nConnection: close\r\nContent-Length: 0\r\nRP-Registkey: ${c.paired.regist_key}\r\nRp-Version: 1.0\r\n\r\n"
     let (h, _body) = request(fd, std.bytes.of_str(text), 5000)?
-    if h.code != 200 { fail Problem { text: refusal(h) } }
+    if h.code != 200 { fail refusal(h) }
     let nonce = std.enc.base64_decode_vec(std.bytes.of_str(h.get("RP-Nonce") ?? ""), .Standard) ?? []
     if sixteen(nonce) is .Some(n) { n } else { fail Problem { text: "The PS5's session answer could not be read." } }
 }
@@ -40,9 +40,9 @@ priv fn pump_control(fd: std.os.Fd, mut c: Control, passcode: str) needs { std.s
     let got = std.bytes.Bytes.new()
     if !receive_some(fd, mut got) { fail Problem { text: "The PS5 ended the session." } }
     if got.len() > 0 && !c.receive(got) { fail Problem { text: "The control connection got out of step." } }
-    if c.passcode_wrong { fail Problem { text: "The PS5 login passcode is wrong. Change it in the settings." } }
+    if c.passcode_wrong { fail Problem { text: "The PS5 login passcode is wrong.", cause: .PasscodeWrong } }
     if c.wants_passcode {
-        if passcode.is_empty() { fail Problem { text: "This PS5 account has a login passcode. Enter it in the settings." } }
+        if passcode.is_empty() { fail Problem { text: "This PS5 account has a login passcode.", cause: .PasscodeNeeded } }
         c.enter_passcode(passcode)
     }
     if c.outbox.len() > 0 {
@@ -83,7 +83,7 @@ priv fn flush(fd: std.os.Fd, mut s: Stream) needs { std.sys.Net } {
 pub fn play(c: Connect) needs { Rider, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Problem } {
     let regist_key = sixteen(hex_bytes(c.paired.regist_key, 16) ?? [])
     let rp_key = sixteen(hex_bytes(c.paired.rp_key, 16) ?? [])
-    if regist_key is .None || rp_key is .None { fail Problem { text: "The saved pairing is damaged. Pair again." } }
+    if regist_key is .None || rp_key is .None { fail Problem { text: "The saved pairing is damaged. Pair again.", cause: .PairAgain } }
     Rider.status("Asking the PS5 for a session")
     let crypt = RpCrypt.session(session_nonce(c)?, rp_key ?? [0; 16])
     std.sys.Clock.sleep(std.time.millis(10))
@@ -93,7 +93,7 @@ pub fn play(c: Connect) needs { Rider, std.sys.Net, std.sys.Clock, std.sys.Rando
     defer std.sys.Net.close_quiet(move ctrl)
     let opening = control.request(c.host, regist_key ?? [0; 16], block_of(random(16)?), c.video.codec, c.session_port)
     let (h, early) = request(ctrl, std.bytes.of_str(opening), 5000)?
-    if h.code != 200 { fail Problem { text: refusal(h) } }
+    if h.code != 200 { fail refusal(h) }
     control.accepted(h)
     if !control.receive(early) { fail Problem { text: "The control connection got out of step." } }
 
@@ -107,7 +107,7 @@ pub fn play(c: Connect) needs { Rider, std.sys.Net, std.sys.Clock, std.sys.Rando
     pump_control(ctrl, mut control, c.passcode)?
 
     Rider.status("Starting the stream")
-    let addr = std.sys.SocketAddr.parse_ip(c.host, c.stream_port) catch { _ => fail Problem { text: "\"${c.host}\" is not an IP address." } }
+    let addr = std.sys.SocketAddr.parse_ip(c.host, c.stream_port) catch { _ => fail Problem { text: "\"${c.host}\" is not an IP address.", cause: .Address } }
     let udp = std.sys.dial_udp(addr) catch { _ => fail Problem { text: "Could not open the stream connection." } }
     defer std.sys.Net.close_quiet(move udp)
     let _ = std.sys.Net.set_nonblocking(udp, true) catch { _ => {} }

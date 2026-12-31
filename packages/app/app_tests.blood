@@ -43,32 +43,6 @@ test "app: the webcam pose becomes a lean, by shoulders or by eyes" {
     assert pose_of(mac.Landmarks {}) is .None
 }
 
-test "app: pairing explains what is missing and starting needs a pairing" {
-    let s = App {}
-    s.on(.Pair)
-    assert s.jobs.is_empty() && s.trouble.contains("address")
-    s.on(.Host { text: " 192.168.1.9 " })
-    s.on(.Account { text: "nonsense!" })
-    s.on(.Pair)
-    assert s.jobs.is_empty() && s.trouble.contains("Account ID")
-    s.on(.Account { text: "1234567890123456789" })
-    s.on(.Pin { text: "1234" })
-    s.on(.Pair)
-    assert s.jobs.is_empty() && s.trouble.contains("PIN")
-    s.on(.Pin { text: "12345678" })
-    s.on(.Pair)
-    assert s.jobs.len() == 1 && s.busy && s.settings.host == "192.168.1.9"
-    s.hear(.Paired { paired: rp.Paired { name: "PS5", mac: "00", regist_key: "aa", rp_key: "bb" } })
-    s.hear(.Done)
-    s.on(.Start)
-    assert s.playing && s.jobs.len() == 2
-    s.on(.Start)
-    assert s.jobs.len() == 2
-    s.hear(.Trouble { text: "gone" })
-    s.hear(.Done)
-    assert !s.playing && s.trouble == "gone"
-}
-
 test "app: settings survive the round trip" {
     let s = Settings { host: "10.0.0.2", paired: .Some(rp.Paired { name: "PS5", mac: "00", regist_key: "aa", rp_key: "bb" }) }
     s.ride.drive.tap_max_hz = 9.5
