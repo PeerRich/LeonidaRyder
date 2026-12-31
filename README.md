@@ -146,6 +146,28 @@ These are the things that pedalling and leaning cannot do. The buttons are best 
 - Wear headphones. Over speakers, people in the game can say your commands too.
 - Voice adds to the bike, the lean, the keyboard and a controller. The last command shows on top of the game for a moment.
 
+## Experimental: auto bike detection
+
+![The Experimental page](docs/screenshots/v005-autodetect.png)
+
+The app can notice when your character gets off the bike or into a car, and change what pedalling does. Turn on **Auto bike detection** under **Experimental**. It is off at first.
+
+| Your character is | Pedalling | Leaning |
+| --- | --- | --- |
+| On the bike | R2, and Cross to sprint | Steers |
+| On foot | Walks, runs and sprints: left stick and L3 | Turns the camera, or steps sideways if you prefer |
+| In a car | R2 | Steers |
+
+**Teach it your game.** While you ryde, press **1** when you are on the bike, **2** on foot and **3** in a car, or click the buttons over the game. Each time it learns from 5 pictures. Do that a few times: by day and night, in different places, and on foot next to a parked bike or car. Until it knows two of them, it goes by the Triangle button alone.
+
+- The display over the game shows where it thinks you are, and how sure it is.
+- **Y** switches between automatic, bike, on foot and car. The same choice is on the page.
+- It looks at the game every 1.5 seconds, and three looks have to agree. You can change both. Getting off with Triangle counts at once.
+- Voice commands work everywhere, so "pick up" still picks up the bike.
+- It adds about 1 % of one processor core. Pictures stay on your Mac and are not saved.
+
+[How it works and what was compared](docs/auto-detection.md)
+
 ## GTA 6 controls and tuning
 
 ![The Tuning page](docs/screenshots/tuning.png)
@@ -220,6 +242,8 @@ While playing (here with a test stream from a pretend PS5):
 | F | Full screen |
 | G | Calibrates the centre |
 | N | Gives the middle finger |
+| Y | With [auto bike detection](#experimental-auto-bike-detection): automatic, bike, on foot or car |
+| 1 / 2 / 3 | Teaches it: on the bike, on foot, in a car |
 
 A game controller connected to the Mac works too. Bike, voice, keyboard and controller add up: buttons combine, and for each stick axis and trigger the stronger input wins.
 
@@ -245,13 +269,13 @@ The app has two threads of its own:
 - **The app thread** runs the window. Every 8 ms while playing, and every 16 ms otherwise, it reads the bike, the webcam's landmarks, the microphone's transcript, the keyboard and the controller, and works out the new controller state.
 - **The PS5 thread** searches, pairs and plays. It reads the latest controller state and passes video and audio to the decoders.
 
-In `packages/app`, `main.blood` has the window and the loop, `app.blood` the state, `wizard.blood` the PS5 setup, `psn.blood` the PlayStation sign-in, `pages.blood`, `voice_view.blood` and `wizard_view.blood` the pages, `worker.blood` the PS5 thread, `controls.blood` the keyboard and controller mapping, and `settings.blood` the saved settings.
+In `packages/app`, `main.blood` has the window and the loop, `app.blood` the state, `wizard.blood` the PS5 setup, `psn.blood` the PlayStation sign-in, `pages.blood`, `voice_view.blood`, `scene_view.blood` and `wizard_view.blood` the pages, `worker.blood` the PS5 thread, `controls.blood` the keyboard and controller mapping, and `settings.blood` the saved settings.
 
 ### What Blood could and could not do
 
 Blood handles the window and the interface, sockets, threads, the protocol and the tests. The whole app has played a 1080p, 60 frames per second, 15 Mbit/s H.265 test stream with lost packets from a pretend PS5 on the same Mac, using about 6 % of a processor core.
 
-It has no packages for the macOS frameworks that this app needs. Those are reached through seven small Objective-C files in `packages/mac/shim`:
+It has no packages for the macOS frameworks that this app needs. Those are reached through eight small Objective-C files in `packages/mac/shim`:
 
 | Shim | Frameworks | Why it exists |
 | --- | --- | --- |
@@ -262,6 +286,7 @@ It has no packages for the macOS frameworks that this app needs. Those are reach
 | `input.m` | GameController, Foundation | Reads controllers and held keys, and keeps the display awake |
 | `signin.m` | WebKit, AppKit, Foundation | Shows Sony's sign-in page and reports the address it ends at. Sends the two web requests that turn it into an account ID, because Blood's TLS says not to use it in production yet |
 | `voice.m` | Speech, AVFoundation | Listens to the microphone and hands over the words, on this Mac only |
+| `scene.m` | Vision | Describes one game picture every second or so, for auto bike detection |
 
 The shims make no decisions about the Ryde. Parsing, mapping, steering and matching commands are in Blood.
 
@@ -291,9 +316,10 @@ scripts/check-media.sh
 scripts/check-signin.sh
 scripts/check-hands.sh
 scripts/check-voice.sh
+scripts/check-scene.sh
 ```
 
-`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address. `check-hands.sh` runs the hand detection, on pictures if you name some. `check-voice.sh` lets the Mac speak some commands and checks that it understands them.
+`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address. `check-hands.sh` runs the hand detection, on pictures if you name some. `check-voice.sh` lets the Mac speak some commands and checks that it understands them. `check-scene.sh` measures what looking at a game picture costs.
 
 ## Licence
 

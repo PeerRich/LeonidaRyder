@@ -13,7 +13,7 @@ enum { PRINT = 768 };
 typedef struct {
     uint64_t number;
     double person; // Height of the tallest person in the middle, as a share of the picture. 0 without one.
-    double ms, cpu_ms; // What this look took.
+    double ms; // What this look took.
     float print[PRINT]; // Pictures that look alike have prints that point the same way.
 } Look;
 
@@ -24,7 +24,7 @@ static _Atomic uint64_t every_ns, next_ns;
 static atomic_bool busy;
 
 static void look(CVPixelBufferRef picture) {
-    uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+    uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     VNGenerateImageFeaturePrintRequest *print = [VNGenerateImageFeaturePrintRequest new];
     // Saved prints only compare with prints of the same revision.
     print.revision = VNGenerateImageFeaturePrintRequestRevision2;
@@ -47,7 +47,6 @@ static void look(CVPixelBufferRef picture) {
     newest.person = tallest;
     memcpy(newest.print, found.data.bytes, sizeof newest.print);
     newest.ms = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e6;
-    newest.cpu_ms = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e6;
     fresh = true;
     os_unfair_lock_unlock(&lock);
 }

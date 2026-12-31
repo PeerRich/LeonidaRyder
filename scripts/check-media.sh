@@ -4,6 +4,6 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build
 clang -fobjc-arc -Wall -mmacosx-version-min=15.0 -o build/check-media \
-    packages/mac/check/media.m packages/mac/shim/video.m packages/mac/shim/audio.m \
-    -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Foundation -framework VideoToolbox
+    packages/mac/check/media.m packages/mac/shim/video.m packages/mac/shim/audio.m packages/mac/shim/scene.m \
+    -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Foundation -framework VideoToolbox -framework Vision -framework CoreGraphics
 build/check-media

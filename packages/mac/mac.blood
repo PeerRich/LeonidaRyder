@@ -128,9 +128,8 @@ pub struct Look {
     pub number: u64 = 0
     /// Height of the tallest person in the middle, as a share of the picture. 0 without one.
     pub person: f64 = 0.0
-    /// How long it took, and how much of that on the processor, in milliseconds.
+    /// How long it took, in milliseconds.
     pub ms: f64 = 0.0
-    pub cpu_ms: f64 = 0.0
     /// Pictures that look alike have prints that point the same way.
     pub print: [f32; 768] = [0.0; 768]
 }
