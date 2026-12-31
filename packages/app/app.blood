@@ -34,6 +34,7 @@ pub enum Msg {
     UseAccount
     Advanced
     AutoConnect
+    Forget
     SignIn
     Browser
     CancelSignIn
@@ -237,6 +238,7 @@ pub fn App.on(mut s: App, move msg: Msg) {
         }
         .Advanced => { s.setup.advanced = !s.setup.advanced }
         .AutoConnect => { s.settings.auto_connect = !s.settings.auto_connect; s.unsaved = true }
+        .Forget => { s.settings.paired = .None; s.settings.passcode = ""; s.unsaved = true; s.go_to(.Find) }
         .SignIn => { s.trouble = .None; s.setup.signing = .Window; s.errands.push(.Open) }
         .Browser => { s.trouble = .None; s.errands.push(.Close); s.setup.signing = .Browser; s.setup.paste = ""; s.errands.push(.Browse) }
         .CancelSignIn => s.go_to(.SignIn)

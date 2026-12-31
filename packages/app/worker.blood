@@ -59,6 +59,7 @@ priv fn get_ready(c: rp.Connect, wake: bool, news: std.sync.Sink<News>) -> str
     needs { rp.Rider, std.sys.Net, std.sys.Clock } fails { rp.Problem }
 {
     let host = c.host.clone()
+    let _ = news.try_send(News.Status { text: "Looking for your PS5" })
     let there = rp.look_at(host, SEARCH_MS)?
     if there is .None {
         for f in rp.search(SEARCH_MS)? {

@@ -33,28 +33,28 @@ scripts/build-app.sh   # builds LeonidaRyder.app
 
 ## Pair with a PS5
 
-![The PS5 page](docs/screenshots/ps5.png)
+Turn on the PS5 and open **PS5** in LeonidaRyder. It takes you through three steps.
 
-1. On the PS5, open **Settings > System > Remote Play** and turn on **Enable Remote Play**.
-2. Put the Mac and the PS5 on the same network.
-3. In LeonidaRyder, open **PS5**. Leave the address empty and click **Search**, or type the PS5's IP address. Host names do not work.
-4. Enter your PSN Account ID (see below).
-5. On the PS5, open **Settings > System > Remote Play > Link Device**. It shows an 8-digit PIN.
-6. Type the PIN, keep it on the TV screen, and click **Pair**.
-7. Click **Start Ryde** on the Ryde page.
+**1. Find your PS5.** The app searches your home network by itself. Click your PS5. If it does not show up, check that the Mac and the PS5 use the same Wi-Fi or router, and that LeonidaRyder is on under **System Settings > Privacy & Security > Local Network**. Under **Can't find it?** you can type its IP address.
 
-If your PS5 user has a login passcode, enter it on the PS5 page too. **Wake PS5** wakes a paired console from rest mode if its rest mode settings allow that.
+![Step 1, with two pretend consoles](docs/screenshots/v002-step1-find.png)
 
-### Your PSN Account ID
+**2. Sign in with PlayStation.** Your PS5 wants to know which account is connecting. The button opens Sony's own sign-in page. Use the account that is signed in on the PS5. The window closes by itself, and the app keeps only your account ID.
 
-The Account ID is a number tied to your account. It is not your online ID, the name your friends see. The app accepts it in two forms:
+![Step 2](docs/screenshots/v002-step2-sign-in.png)
 
-- base64: 12 characters ending in `=`
-- the plain decimal number
+If that page does not work, there are two other ways:
 
-The app cannot look it up for you. One way to get it is [psn.flipscreen.games](https://psn.flipscreen.games/): enter your online ID and copy the encoded ID. This is a third-party site, so it sees the name you type. It needs your PSN privacy settings to let anyone find you in search; you can change them back afterwards. It never needs your password.
+- **Use your browser instead** opens the same page in your browser. At the end you copy the address of the empty page into the app.
+- **Enter manually** takes the Account ID itself: 12 characters ending in `=`, or a long number. It is not your online ID, the name your friends see.
 
-Use the account that is signed in on the PS5.
+**3. Enter the PIN.** On the PS5, open **Settings > System > Remote Play > Link Device**. If it is grey, turn on **Enable Remote Play** first. Type the 8 digits while they are still on the TV, and click **Pair**.
+
+![Step 3](docs/screenshots/v002-step3-pin.png)
+
+Then click **Start Ryde**. From now on the app connects by itself when it opens; you can turn that off on the PS5 page. If your PS5 user has a login passcode, the app asks for it when the PS5 does.
+
+**Wake** turns on a PS5 in rest mode if its rest mode settings allow that. It only works for the PS5 you have paired, because waking needs its key. Turn on a new one with its controller.
 
 ## Connect the bike
 
@@ -182,13 +182,13 @@ The app has two threads of its own:
 - **The app thread** runs the window. Every 8 ms while playing, and every 16 ms otherwise, it reads the bike, the webcam's landmarks, the keyboard and the controller, and works out the new controller state.
 - **The PS5 thread** searches, pairs and plays. It reads the latest controller state and passes video and audio to the decoders.
 
-In `packages/app`, `main.blood` has the window and the loop, `app.blood` the state, `pages.blood` the pages, `worker.blood` the PS5 thread, `controls.blood` the keyboard and controller mapping, and `settings.blood` the saved settings.
+In `packages/app`, `main.blood` has the window and the loop, `app.blood` the state, `wizard.blood` the PS5 setup, `psn.blood` the PlayStation sign-in, `pages.blood` and `wizard_view.blood` the pages, `worker.blood` the PS5 thread, `controls.blood` the keyboard and controller mapping, and `settings.blood` the saved settings.
 
 ### What Blood could and could not do
 
 Blood handles the window and the interface, sockets, threads, the protocol and the tests. The whole app has played a 1080p, 60 frames per second, 15 Mbit/s H.265 test stream with lost packets from a pretend PS5 on the same Mac, using about 6 % of a processor core.
 
-It has no packages for the macOS frameworks that this app needs. Those are reached through five small Objective-C files in `packages/mac/shim`:
+It has no packages for the macOS frameworks that this app needs. Those are reached through six small Objective-C files in `packages/mac/shim`:
 
 | Shim | Frameworks | Why it exists |
 | --- | --- | --- |
@@ -197,6 +197,7 @@ It has no packages for the macOS frameworks that this app needs. Those are reach
 | `bluetooth.m` | CoreBluetooth | Finds and talks to the bike; Blood gets a plain list of events |
 | `camera.m` | AVFoundation, Vision | Captures the webcam and finds shoulders, head and eyes |
 | `input.m` | GameController, Foundation | Reads controllers and held keys, and keeps the display awake |
+| `signin.m` | WebKit, AppKit, Foundation | Shows Sony's sign-in page and reports the address it ends at. Sends the two web requests that turn it into an account ID, because Blood's TLS says not to use it in production yet |
 
 The shims make no decisions about the Ryde. Parsing, mapping and steering are in Blood.
 
@@ -204,16 +205,18 @@ The shims make no decisions about the Ryde. Parsing, mapping and steering are in
 
 - Neither Blood's cryptography nor the cryptography written here has been audited. This repository has its own AES-128, GMAC and secp256k1, because the standard library lacks what the protocol needs. They are not hardened against timing attacks.
 - Your PS5 pairing keys, Account ID and login passcode are stored unencrypted in `~/Library/Application Support/LeonidaRyder/settings.json`. The app creates that folder so that only your macOS user can read it. Do not share the file: the keys let someone connect to your PS5.
+- You sign in on Sony's page in a window without stored cookies. The app does not read what you type there. It uses the access token once, to ask Sony for your account ID, and does not store it.
 - **Forget this pairing** removes the keys from the Mac. To revoke them, also remove the device on the PS5.
 
 ## Known limitations
 
 - Never tested with a real PS5 or the physical bike.
+- The PlayStation sign-in was tested up to Sony's sign-in form, not with a real account. Catching the final address is tested with a page of our own.
 - The webcam and Bluetooth parts have not been tried with a real camera or bike.
 - How GTA 6 reacts to these controls is not verified.
 - The network is not measured before the stream starts. The app tells the PS5 an MTU of 1454 and a round trip of 1 ms.
 - Stopping is noticed late on some bikes. A bike that sends only revolution counters (CSC) counts as stopped after 2.5 seconds without a turn. If a bike goes silent, its last values count for 3 seconds.
-- Local network only. There is no sign-in to PSN and no connection from outside your home.
+- Local network only. There is no connection from outside your home.
 - Video is H.264 or H.265 without HDR. The app asks for 1080p at 60 frames per second.
 - No haptics, adaptive triggers, motion sensors or microphone.
 
@@ -224,9 +227,10 @@ export PATH="$PWD/.toolchain/blood-0.0.28:$PATH"
 blood check
 blood test
 scripts/check-media.sh
+scripts/check-signin.sh
 ```
 
-`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims.
+`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address.
 
 ## Licence
 

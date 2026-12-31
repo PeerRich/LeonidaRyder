@@ -175,3 +175,10 @@ test "wizard: the passcode is asked for only when the PS5 wants it" {
     s.hear(.Trouble { cause: .PasscodeWrong, text: "x" })
     assert s.setup.passcode && s.settings.passcode.is_empty()
 }
+
+test "wizard: forgetting a pairing drops its keys and starts over" {
+    let s = App { settings: Settings { host: "10.0.0.5", account_id: TEST_ID, passcode: "1234", paired: .Some(keys("ab")) } }
+    s.setup.step = .Done
+    s.on(.Forget)
+    assert s.settings.paired is .None && s.settings.passcode.is_empty() && s.unsaved && s.setup.step == .Find
+}

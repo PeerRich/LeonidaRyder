@@ -195,6 +195,7 @@ priv fn done_step(mut v: ui.View<Msg>, s: App, p: rp.Paired) {
     v.row("more", ui.Box { gap: 10.0 }) { mut v =>
         button(mut v, "wake", "Wake PS5", .Plain, .Wake)
         button(mut v, "other", "Set up a different PS5", .Plain, .To { step: .Find })
+        button(mut v, "forget", "Forget this pairing", .Plain, .Forget)
     }
 }
 
