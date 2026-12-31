@@ -47,15 +47,63 @@ test "app: settings survive the round trip" {
     let s = Settings { host: "10.0.0.2", paired: .Some(rp.Paired { name: "PS5", mac: "00", regist_key: "aa", rp_key: "bb" }) }
     s.ride.drive.tap_max_hz = 9.5
     s.ride.lean.invert = true
+    s.gesture.on = true
+    s.gesture.buttons = pad.L3 | pad.R3
     s.video.codec = .H264
     let back = std.json.decode<Settings>(std.json.encode(s)) catch { _ => Settings {} }
-    assert back.ride == s.ride && back.video == s.video && back.host == "10.0.0.2" && back.paired is .Some(_)
+    assert back.ride == s.ride && back.gesture == s.gesture && back.video == s.video && back.host == "10.0.0.2" && back.paired is .Some(_)
     // Files from another version may lack fields.
     let old = std.json.decode<Settings>("{\"host\":\"a\"}") catch { _ => Settings {} }
-    assert old.host == "a" && old.ride == ride.Config {}
+    assert old.host == "a" && old.ride == ride.Config {} && old.gesture == ride.GestureConfig {}
 }
 
 test "app: every number is shown properly" {
     assert shown(12.345, 1) == "12.3" && shown(0.05, 2) == "0.05" && shown(-0.5, 2) == "-0.50" && shown(-0.001, 1) == "0.0" && shown(7.6, 0) == "8"
     assert clock(125000.0) == "2:05"
+}
+
+priv fn put(mut h: mac.Hands, i: u64, x: f64, y: f64) { h.joints[i * 3] = x; h.joints[i * 3 + 1] = y; h.joints[i * 3 + 2] = 0.9 }
+
+/// An upright hand with only the middle finger straight, as the webcam shim reports it.
+priv fn bird_at(number: u64) -> mac.Hands {
+    let h = mac.Hands { number, count: 1 }
+    put(mut h, 0, 0.5, 0.3)
+    for f in 0..5u64 {
+        let x = 0.4 + f.to_f64() * 0.04
+        let ys: [f64; 4] = if f == 2 { [0.5, 0.6, 0.65, 0.7] } else { [0.5, 0.55, 0.5, 0.46] }
+        for j in 0..4u64 { put(mut h, 1 + f * 4 + j, x, ys[j]) }
+    }
+    h
+}
+
+/// Shows the finger for 6.4 seconds and answers how long R1 was down.
+priv fn show_bird(mut s: App) -> u64 {
+    let pressed: u64 = 0
+    for _ in 0..200u64 {
+        s.landmarks.number += 1
+        s.fingers = bird_at(s.landmarks.number)
+        after(mut s, 32)
+        if s.pad.pressed(pad.R1) { pressed += 32; assert s.pad.r2 > 200 && s.pad.left_x > 10000 }
+    }
+    pressed
+}
+
+test "app: a middle finger presses R1 for a while, on top of pedalling and leaning" {
+    let s = App { camera: mac.CAMERA_ON }
+    s.landmarks = mac.Landmarks { left_shoulder: [0.7, 0.4, 0.9], right_shoulder: [0.3, 0.4, 0.9], head: [0.3, 0.7, 0.9], aspect: 1.0 }
+    s.on(.Pick { preset: .Fast })
+    // Off by default.
+    assert show_bird(mut s) == 0
+    s.on(.Gesture)
+    let ms = show_bird(mut s)
+    assert ms >= 540 && ms <= 660
+    // Two buttons of one's own choice.
+    s.on(.GestureButton { button: pad.R1 })
+    s.on(.GestureButton { button: pad.UP })
+    s.on(.GestureButton { button: ride.USE_R2 })
+    assert s.settings.gesture.buttons == (pad.UP | ride.USE_R2) && s.unsaved
+    s.on(.Pick { preset: .Stop })
+    s.on(.TryGesture)
+    s.advance(8.0)
+    assert s.pad.pressed(pad.UP) && s.pad.r2 == 255 && !s.pad.pressed(pad.R1)
 }

@@ -5,6 +5,7 @@ namespace app
 pub struct Settings {
     pub ride: ride.Config = ride.Config {}
     pub video: rp.VideoProfile = rp.VideoProfile {}
+    pub gesture: ride.GestureConfig = ride.GestureConfig {}
     pub host: str = ""
     pub account_id: str = ""
     pub passcode: str = ""

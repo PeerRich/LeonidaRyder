@@ -105,6 +105,7 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
     let last = std.sys.Clock.now()
     let scanning = false
     let webcam = false
+    let fingers = false
     let awake = false
     let save_at: u64 = 0
     loop {
@@ -137,6 +138,8 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
         if s.settings.webcam != webcam { webcam = s.settings.webcam; mac.Camera.run(webcam) }
         s.camera = mac.Camera.state()
         if webcam { mac.Camera.landmarks(mut s.landmarks) }
+        if s.settings.gesture.on != fingers { fingers = s.settings.gesture.on; mac.Camera.watch_hands(fingers) }
+        if webcam && fingers { mac.Camera.hands(mut s.fingers) }
         hands(mut s)
         s.advance(dt)
         s.look_around()

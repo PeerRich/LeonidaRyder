@@ -1,4 +1,4 @@
-// AVFoundation and Vision: where the ryder's shoulders and head are. Pictures never leave this file
+// AVFoundation and Vision: where the ryder's shoulders, head and, if asked, finger joints are. Pictures never leave this file
 // except as a preview for the window; the steering is worked out in Blood.
 #import <AVFoundation/AVFoundation.h>
 #import <Vision/Vision.h>
@@ -15,6 +15,13 @@ typedef struct {
     double aspect;
 } Pose;
 
+// Up to two hands. Each is the wrist, then thumb, index, middle, ring and little finger from the palm to the tip.
+typedef struct {
+    uint64_t number;
+    uint64_t count;
+    double joints[2][21][3];
+} Hands;
+
 @interface Eye : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
 @end
 
@@ -25,6 +32,8 @@ static dispatch_queue_t queue;
 static int state;
 static bool wanted;
 static Pose pose;
+static Hands hands;
+static bool watch_hands;
 static CVPixelBufferRef preview;
 
 static void set_state(int s) {
@@ -39,6 +48,37 @@ static void body_point(VNHumanBodyPoseObservation *o, VNHumanBodyPoseObservation
     out[0] = p.location.x;
     out[1] = p.location.y;
     out[2] = p.confidence;
+}
+
+static void find_hands(VNImageRequestHandler *vision, Hands *out) {
+    VNHumanHandPoseObservationJointName names[21] = {
+        VNHumanHandPoseObservationJointNameWrist,
+        VNHumanHandPoseObservationJointNameThumbCMC, VNHumanHandPoseObservationJointNameThumbMP,
+        VNHumanHandPoseObservationJointNameThumbIP, VNHumanHandPoseObservationJointNameThumbTip,
+        VNHumanHandPoseObservationJointNameIndexMCP, VNHumanHandPoseObservationJointNameIndexPIP,
+        VNHumanHandPoseObservationJointNameIndexDIP, VNHumanHandPoseObservationJointNameIndexTip,
+        VNHumanHandPoseObservationJointNameMiddleMCP, VNHumanHandPoseObservationJointNameMiddlePIP,
+        VNHumanHandPoseObservationJointNameMiddleDIP, VNHumanHandPoseObservationJointNameMiddleTip,
+        VNHumanHandPoseObservationJointNameRingMCP, VNHumanHandPoseObservationJointNameRingPIP,
+        VNHumanHandPoseObservationJointNameRingDIP, VNHumanHandPoseObservationJointNameRingTip,
+        VNHumanHandPoseObservationJointNameLittleMCP, VNHumanHandPoseObservationJointNameLittlePIP,
+        VNHumanHandPoseObservationJointNameLittleDIP, VNHumanHandPoseObservationJointNameLittleTip,
+    };
+    VNDetectHumanHandPoseRequest *request = [VNDetectHumanHandPoseRequest new];
+    request.maximumHandCount = 2;
+    [vision performRequests:@[request] error:nil];
+    for (VNHumanHandPoseObservation *h in request.results) {
+        if (out->count == 2) break;
+        for (int i = 0; i < 21; i++) {
+            VNRecognizedPoint *p = [h recognizedPointForJointName:names[i] error:nil];
+            if (!p) continue;
+            double *to = out->joints[out->count][i];
+            to[0] = p.location.x;
+            to[1] = p.location.y;
+            to[2] = p.confidence;
+        }
+        out->count++;
+    }
 }
 
 static void eye_point(VNFaceObservation *f, VNFaceLandmarkRegion2D *r, double out[3]) {
@@ -79,8 +119,15 @@ static void eye_point(VNFaceObservation *f, VNFaceLandmarkRegion2D *r, double ou
         }
     }
     os_unfair_lock_lock(&lock);
+    bool fingers = watch_hands;
+    os_unfair_lock_unlock(&lock);
+    Hands found = {0};
+    if (fingers) find_hands(vision, &found);
+    os_unfair_lock_lock(&lock);
     p.number = pose.number + 1;
     pose = p;
+    found.number = p.number;
+    hands = found;
     CVPixelBufferRef old = preview;
     preview = CVPixelBufferRetain(image);
     os_unfair_lock_unlock(&lock);
@@ -152,6 +199,19 @@ int32_t lr_cam_state(void) {
 void lr_cam_pose(Pose *out) {
     os_unfair_lock_lock(&lock);
     *out = pose;
+    os_unfair_lock_unlock(&lock);
+}
+
+// Looking for hands costs time, so it only happens on request.
+void lr_cam_watch_hands(bool on) {
+    os_unfair_lock_lock(&lock);
+    watch_hands = on;
+    os_unfair_lock_unlock(&lock);
+}
+
+void lr_cam_hands(Hands *out) {
+    os_unfair_lock_lock(&lock);
+    *out = hands;
     os_unfair_lock_unlock(&lock);
 }
 

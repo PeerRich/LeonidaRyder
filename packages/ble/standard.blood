@@ -72,6 +72,8 @@ priv fn event_step(now: u16, before: u16) -> u16 { now - before }
 /// Revolutions per second, `.None` while the answer is still open, 0 once stopped.
 priv fn rate(now: Revolutions, before: Revolutions, narrow: bool, idle_ms: u64) -> Option<f64> {
     let turns = count_step(now.count, before.count, narrow)
+    // A step this large means the counter went down: the wheel turned backwards or the sensor started over. That is not speed ahead.
+    if turns > 0x7FFFFFFF { return .Some(0.0) }
     let ticks = event_step(now.event, before.event)
     if turns == 0 || ticks == 0 {
         return if idle_ms >= CSC_STOP_MS { .Some(0.0) } else { .None }

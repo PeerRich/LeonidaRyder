@@ -48,6 +48,19 @@ priv const SURE: f64 = 0.3
 
 priv fn point(p: [f64; 3]) -> ride.Point { ride.Point { x: p[0], y: p[1] } }
 
+/// Whether one of the hands in view shows a middle finger.
+pub fn middle_finger(h: mac.Hands, aspect: f64) -> bool {
+    for n in 0..std.num.min(h.count, 2) {
+        let hand: Vec<ride.Joint> = []
+        for i in 0..ride.HAND_JOINTS {
+            let at = (n * ride.HAND_JOINTS + i) * 3
+            hand.push(ride.Joint { at: ride.Point { x: h.joints[at], y: h.joints[at + 1] }, sure: h.joints[at + 2] })
+        }
+        if ride.is_middle_finger(hand, aspect) { return true }
+    }
+    false
+}
+
 /// Shoulders and head if all are in view, otherwise the tilt of the eyes.
 pub fn pose_of(m: mac.Landmarks) -> Option<ride.Pose> {
     if m.left_shoulder[2] >= SURE && m.right_shoulder[2] >= SURE && m.head[2] >= SURE {

@@ -1,0 +1,136 @@
+namespace ride
+
+priv fn add(mut h: Vec<Joint>, x: f64, y: f64) { h.push(Joint { at: Point { x: 0.5 + x, y: 0.3 + y }, sure: 0.8 }) }
+
+/// A made-up right hand held upright, back to the camera, drawn with the palm 0.2 high. Each finger is up or curled.
+priv fn hand(thumb: bool, up: [bool; 4]) -> Vec<Joint> {
+    let out: Vec<Joint> = []
+    add(mut out, 0.0, 0.0)
+    if thumb { add(mut out, -0.04, 0.04); add(mut out, -0.07, 0.09); add(mut out, -0.08, 0.15); add(mut out, -0.08, 0.21) }
+    else { add(mut out, -0.04, 0.04); add(mut out, -0.06, 0.09); add(mut out, -0.03, 0.12); add(mut out, 0.0, 0.13) }
+    for i in 0..4u64 {
+        let x = -0.05 + i.to_f64() * 0.033
+        add(mut out, x, 0.2)
+        if up[i] { add(mut out, x, 0.29); add(mut out, x, 0.34); add(mut out, x, 0.39) } else { add(mut out, x, 0.25); add(mut out, x, 0.21); add(mut out, x, 0.17) }
+    }
+    out
+}
+
+priv fn moved(h: [Joint], change: (Point) -> Point) -> Vec<Joint> {
+    let out: Vec<Joint> = []
+    for j in h { out.push(Joint { at: change(j.at), sure: j.sure }) }
+    out
+}
+
+const BIRD: [bool; 4] = [false, true, false, false]
+
+test "gesture: only a lone middle finger counts" {
+    assert is_middle_finger(hand(false, BIRD), 1.0)
+    // With the thumb out it is still one.
+    assert is_middle_finger(hand(true, BIRD), 1.0)
+    assert !is_middle_finger(hand(true, [true, true, true, true]), 1.0)
+    assert !is_middle_finger(hand(false, [false, false, false, false]), 1.0)
+    assert !is_middle_finger(hand(true, [false, false, false, false]), 1.0)
+    for other in [[true, false, false, false], [true, true, false, false], [false, true, true, false], [false, true, false, true], [false, false, false, true], [true, false, false, true]] {
+        assert !is_middle_finger(hand(false, other), 1.0)
+    }
+}
+
+test "gesture: left and right hands, mirrored and tilted, near and far" {
+    let right = hand(true, BIRD)
+    let left = moved(right) { p => Point { x: 1.0 - p.x, y: p.y } }
+    assert is_middle_finger(left, 1.0)
+    for degrees in [-60.0f64, -20.0, 35.0, 90.0] {
+        let a = degrees / 57.29578
+        let turned = moved(left) { p => Point { x: 0.5 + (p.x - 0.5) * std.f64.cos(a) - (p.y - 0.5) * std.f64.sin(a), y: 0.5 + (p.x - 0.5) * std.f64.sin(a) + (p.y - 0.5) * std.f64.cos(a) } }
+        assert is_middle_finger(turned, 1.0)
+    }
+    // A wide picture squeezes x.
+    assert is_middle_finger(moved(right) { p => Point { x: p.x / 1.78, y: p.y } }, 1.78)
+    assert is_middle_finger(moved(right) { p => Point { x: p.x * 0.4, y: p.y * 0.4 } }, 1.0)
+    assert !is_middle_finger(moved(right) { p => Point { x: p.x * 0.1, y: p.y * 0.1 } }, 1.0)
+}
+
+test "gesture: a hand seen in part is not guessed at" {
+    for hidden in [0u64, 9, 10, 12, 5, 8, 13, 16] {
+        let h = hand(false, BIRD)
+        h[hidden].sure = 0.1
+        assert !is_middle_finger(h, 1.0)
+    }
+    // The little finger may be hidden.
+    let h = hand(false, BIRD)
+    h[20].sure = 0.0
+    assert is_middle_finger(h, 1.0)
+    // Half bent.
+    let bent = hand(false, BIRD)
+    bent[12].at.y = 0.3 + 0.31
+    assert !is_middle_finger(bent, 1.0)
+    assert !is_middle_finger([], 1.0)
+}
+
+/// Runs for `ms` with a picture every 32 ms, and counts the presses.
+priv fn show(mut g: Gesture, c: GestureConfig, seen: bool, ms: u64) -> u64 {
+    let presses: u64 = 0
+    for t in 0..(ms / 8) {
+        if t % 4 == 0 { g.observe(seen) }
+        let before = g.pressing(c)
+        let out = g.step(c, 8.0)
+        if g.pressing(c) && !before { presses += 1; assert out.pressed(pad.R1) }
+    }
+    presses
+}
+
+test "gesture: a glimpse does nothing, a shown finger presses once" {
+    let c = GestureConfig { on: true }
+    let g = Gesture {}
+    assert show(mut g, c, true, 200) == 0
+    assert show(mut g, c, false, 400) == 0 && !g.showing()
+    assert show(mut g, c, true, 5000) == 1
+    assert !g.pressing(c)
+    // Again after the finger went down.
+    assert show(mut g, c, false, 300) == 0
+    assert show(mut g, c, true, 600) == 1
+}
+
+test "gesture: buttons are held as long as set, then rest" {
+    let c = GestureConfig { on: true, press_ms: 400.0, cooldown_ms: 2000.0 }
+    let g = Gesture {}
+    let _ = show(mut g, c, true, 320)
+    assert g.pressing(c)
+    let _ = show(mut g, c, false, 360)
+    assert g.pressing(c)
+    let _ = show(mut g, c, false, 80)
+    assert !g.pressing(c)
+    // Down and up again, but too soon.
+    assert show(mut g, c, true, 1000) == 0
+    assert show(mut g, c, true, 1000) == 1
+}
+
+test "gesture: short dropouts are bridged, a frozen camera is not trusted" {
+    let c = GestureConfig { on: true }
+    let g = Gesture {}
+    assert show(mut g, c, true, 160) == 0
+    assert show(mut g, c, false, 96) == 0
+    assert show(mut g, c, true, 200) == 1
+    let slow = GestureConfig { on: true, show_ms: 800.0 }
+    let frozen = Gesture {}
+    frozen.observe(true)
+    for _ in 0..300u64 { let _ = frozen.step(slow, 8.0); assert !frozen.pressing(slow) }
+    assert !frozen.showing()
+}
+
+test "gesture: off means off, and L2 leads the other buttons" {
+    let off = Gesture {}
+    assert show(mut off, GestureConfig {}, true, 2000) == 0
+    assert GestureConfig {}.buttons == pad.R1
+    let c = GestureConfig { on: true, buttons: USE_L2 | pad.R1 }
+    let g = Gesture {}
+    g.fire()
+    let first = g.step(c, 8.0)
+    assert first.l2 == 255 && first.buttons == 0
+    for _ in 0..32u64 { let _ = g.step(c, 8.0) }
+    let then = g.step(c, 8.0)
+    assert then.l2 == 255 && then.pressed(pad.R1) && then.buttons == pad.R1
+    for _ in 0..80u64 { let _ = g.step(c, 8.0) }
+    assert g.step(c, 8.0) == pad.State {}
+}

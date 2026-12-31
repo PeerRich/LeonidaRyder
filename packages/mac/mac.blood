@@ -45,11 +45,23 @@ pub struct Landmarks {
     pub aspect: f64 = 0.0
 }
 
+/// The finger joints of up to two hands in the newest picture: 21 joints a hand, each x, y and confidence.
+@repr(C)
+@derive(Copy)
+pub struct Hands {
+    pub number: u64 = 0
+    pub count: u64 = 0
+    pub joints: [f64; 126] = [0.0; 126]
+}
+
 /// Webcam and Vision.
 pub extern service Camera {
     fn run(on: bool) = "lr_cam_run"
     fn state() -> i32 = "lr_cam_state"
     fn landmarks(mut out: Landmarks) = "lr_cam_pose"
+    /// Whether to look for hands too.
+    fn watch_hands(on: bool) = "lr_cam_watch_hands"
+    fn hands(mut out: Hands) = "lr_cam_hands"
     /// Like `Video.take`, for the preview.
     fn take() -> u64 = "lr_cam_take"
 }

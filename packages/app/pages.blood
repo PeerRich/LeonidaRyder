@@ -170,6 +170,43 @@ priv fn camera_text(state: i32) -> str {
     match state { 1 => "Asking for the webcam.", 2 => "Allow the camera for LeonidaRyder in System Settings, Privacy & Security.", 3 => "No webcam found.", 4 => "", _ => "The webcam is off. Pictures are used on this Mac only and never saved." }
 }
 
+/// Lights up while the webcam sees the gesture, and brighter while its buttons are down.
+priv fn gesture_lamp(mut v: ui.View<Msg>, key: str, s: App) {
+    let c = s.settings.gesture
+    let (bg, color, words) = if s.gesture.pressing(c) { (PINK, NIGHT, "Middle finger sent") } else if s.gesture.showing() { (SOFT, NIGHT, "Middle finger seen") } else { (RAISED, SOFT, "No middle finger") }
+    let st = v.style(ui.Style { bg: .Some(ink(bg)), radius: 11.0 })
+    v.row(key, ui.Box { w: .Hug, pad: ui.Insets.xy(12.0, 4.0), style: st }) { mut v => text_as(mut v, "t", words, 12.0, ui.FACE_SEMIBOLD, color) }
+}
+
+priv fn gesture_panel(mut v: ui.View<Msg>, s: App) {
+    let c = s.settings.gesture
+    panel(mut v, "gesture", "Middle finger", .Fill) { mut v =>
+        toggle(mut v, "on", "Show your middle finger to the webcam to give it in the game", c.on, .Gesture)
+        if c.on {
+            v.row("now", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                gesture_lamp(mut v, "lamp", s)
+                if s.camera != mac.CAMERA_ON { soft(mut v, "cam", "Turn the webcam on to use it.") }
+                v.spacer("gap", .Fill, fixed(1.0))
+                button(mut v, "try", "Press the buttons now", .Plain, .TryGesture)
+            }
+            soft(mut v, "what", "Buttons it presses. R1 is the middle finger in GTA 6 vehicles. Put your gun away with L1 first, or R1 shoots. On foot, choose L2 and R1.")
+            v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
+                for b in ride.GESTURE_BUTTONS {
+                    let chosen = (c.buttons & b.0) != 0
+                    button(mut v, b.1, b.1, if chosen { .Chosen } else { .Plain }, .GestureButton { button: b.0 })
+                    v.describe_label("${b.1}: ${if chosen { "pressed" } else { "not pressed" }}")
+                }
+            }
+            if c.buttons == 0 { text_as(mut v, "none", "Choose at least one button.", 12.0, ui.FACE_REGULAR, PINK_LIGHT) }
+            v.row("times", ui.Box { gap: 24.0 }) { mut v =>
+                dial(mut v, s, .GestureShow, "Show it for", "ms", 100.0, 1500.0, 50.0, 260.0)
+                dial(mut v, s, .GesturePress, "Hold the buttons for", "ms", 100.0, 3000.0, 100.0, 260.0)
+                dial(mut v, s, .GestureCooldown, "Pause before the next one", "ms", 0.0, 5000.0, 100.0, 260.0)
+            }
+        }
+    }
+}
+
 priv fn lean_page(mut v: ui.View<Msg>, s: App) {
     v.row("head", ui.Box { gap: 10.0, align: .Center }) { mut v =>
         title(mut v, "title", "Lean")
@@ -196,6 +233,7 @@ priv fn lean_page(mut v: ui.View<Msg>, s: App) {
             toggle(mut v, "invert", "Invert steering", s.settings.ride.lean.invert, .Invert)
         }
     }
+    gesture_panel(mut v, s)
     soft(mut v, "how", "Sit the way you ryde, look at the screen, then press Calibrate Center. G does the same while you ryde.")
 }
 
@@ -352,6 +390,7 @@ priv fn stage(mut v: ui.View<Msg>, s: App) {
                         }
                     }
                     v.col("small", ui.Box { w: .Hug, gap: 6.0, pad: ui.Insets.all(10.0), style: glass }) { mut v =>
+                        if s.gesture.showing() || s.gesture.pressing(s.settings.gesture) { gesture_lamp(mut v, "finger", s) }
                         pad_drawing(mut v, "pad", s.pad, 200.0)
                         soft(mut v, "help", "Esc ends · H hides · F full screen · G centre")
                     }

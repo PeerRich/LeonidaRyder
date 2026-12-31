@@ -1,0 +1,121 @@
+/// A raised middle finger in front of the webcam, and the buttons it presses.
+namespace ride
+
+/// One joint of a hand, x and y from 0 to 1, y upward.
+@derive(Copy)
+pub struct Joint { pub at: Point, pub sure: f64 }
+
+/// A hand is 21 joints: the wrist, then thumb, index, middle, ring and little finger, each from the palm to the tip.
+pub const HAND_JOINTS: u64 = 21
+
+/// L2 and R2 are not buttons on the wire, so the mapping has two bits of its own for them.
+pub const USE_L2: u32 = 0x10000
+pub const USE_R2: u32 = 0x20000
+
+/// What the gesture can press, in the order of the settings.
+pub const GESTURE_BUTTONS: [(u32, str); 14] = [
+    (pad.R1, "R1"), (pad.L1, "L1"), (USE_L2, "L2"), (USE_R2, "R2"), (pad.R3, "R3"), (pad.L3, "L3"), (pad.UP, "Up"), (pad.DOWN, "Down")
+    (pad.LEFT, "Left"), (pad.RIGHT, "Right"), (pad.SQUARE, "Square"), (pad.TRIANGLE, "Triangle"), (pad.CIRCLE, "Circle"), (pad.CROSS, "Cross")
+]
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct GestureConfig {
+    /// Off until asked for: with a gun out, the same button shoots.
+    pub on: bool = false
+    /// R1, because GTA 6's own Help says "Press R1 while in a vehicle to give the middle finger" (Driving Tips).
+    /// It only does so with the weapon put away (L1). On foot the game wants L2 held on a person and then R1:
+    /// choose both, and L2 goes down first.
+    pub buttons: u32 = pad.R1
+    /// How long the finger has to be up before it counts.
+    pub show_ms: f64 = 300.0
+    /// How long the buttons stay down.
+    pub press_ms: f64 = 600.0
+    /// The shortest time from letting go to the next press.
+    pub cooldown_ms: f64 = 1500.0
+}
+
+/// How sure Vision has to be of a joint.
+priv const SURE: f64 = 0.3
+/// The finger may be lost this long, as single pictures often miss it.
+priv const GAP_MS: f64 = 150.0
+/// With no new picture for this long, nothing is being shown.
+priv const OLD_MS: f64 = 400.0
+/// L2 aims, so it goes down this much before the other buttons.
+pub const LEAD_MS: f64 = 250.0
+
+priv enum Finger { Up, Curled, Between, Unseen }
+
+priv fn apart(a: Joint, b: Joint, aspect: f64) -> f64 { std.f64.hypot((a.at.x - b.at.x) * aspect, a.at.y - b.at.y) }
+
+/// `first` is the finger's knuckle. A straight finger's tip is further from the wrist than its middle joint, a curled one's is not.
+/// Distances do not care which hand it is, how it is turned, or whether the picture is mirrored.
+priv fn finger(hand: [Joint], first: u64, aspect: f64) -> Finger {
+    let (knuckle, middle, tip) = (hand[first], hand[first + 1], hand[first + 3])
+    if hand[0].sure < SURE || knuckle.sure < SURE || middle.sure < SURE || tip.sure < SURE { return .Unseen }
+    let reach = apart(tip, hand[0], aspect)
+    let joint = apart(middle, hand[0], aspect)
+    if reach >= joint * 1.15 && joint > apart(knuckle, hand[0], aspect) { .Up } else if reach <= joint * 1.02 { .Curled } else { .Between }
+}
+
+/// The middle finger up while index, ring and little finger are curled. The thumb may do what it likes.
+/// `aspect` is image width over height.
+pub fn is_middle_finger(hand: [Joint], aspect: f64) -> bool {
+    if hand.len() != HAND_JOINTS { return false }
+    let index = finger(hand, 5, aspect)
+    let ring = finger(hand, 13, aspect)
+    let little = finger(hand, 17, aspect)
+    // The little finger is often hidden behind the others.
+    if !(finger(hand, 9, aspect) is .Up) || !(index is .Curled) || !(ring is .Curled) || little is .Up || little is .Between { return false }
+    // Specks far away are not worth guessing about.
+    if apart(hand[9], hand[0], aspect) < 0.03 { return false }
+    let others = std.f64.max(apart(hand[8], hand[0], aspect), apart(hand[16], hand[0], aspect))
+    apart(hand[12], hand[0], aspect) >= others * 1.3
+}
+
+/// Turns what single pictures show into one press per raised finger.
+@derive(Copy)
+pub struct Gesture {
+    pub seen: bool = false
+    pub seen_ms_ago: f64 = 1.0e9
+    /// How long the finger has been up, without the gaps.
+    pub shown_ms: f64 = 0.0
+    pub gap_ms: f64 = 0.0
+    /// The finger has been down since the last press.
+    pub ready: bool = true
+    pub fired_ms_ago: f64 = 1.0e9
+}
+
+/// Takes in one new picture.
+pub fn Gesture.observe(mut g: Gesture, seen: bool) { g.seen = seen; g.seen_ms_ago = 0.0 }
+
+pub fn Gesture.fire(mut g: Gesture) { g.fired_ms_ago = 0.0; g.ready = false }
+
+priv fn lead(c: GestureConfig) -> f64 { if (c.buttons & USE_L2) != 0 && c.buttons != USE_L2 { LEAD_MS } else { 0.0 } }
+
+pub fn Gesture.pressing(g: Gesture, c: GestureConfig) -> bool { g.fired_ms_ago < c.press_ms + lead(c) }
+
+/// The finger is up, as far as the webcam can tell.
+pub fn Gesture.showing(g: Gesture) -> bool { g.shown_ms > 0.0 }
+
+/// Advances by `dt_ms` and answers with what to press.
+pub fn Gesture.step(mut g: Gesture, c: GestureConfig, dt_ms: f64) -> pad.State {
+    let dt = std.f64.clamp(dt_ms, 0.0, 250.0)
+    g.seen_ms_ago += dt
+    g.fired_ms_ago += dt
+    if g.seen && g.seen_ms_ago <= OLD_MS {
+        g.shown_ms += dt
+        g.gap_ms = 0.0
+    } else {
+        g.gap_ms += dt
+        if g.gap_ms > GAP_MS { g.shown_ms = 0.0; g.ready = true }
+    }
+    let rested = g.fired_ms_ago >= c.press_ms + lead(c) + c.cooldown_ms
+    if c.on && g.ready && rested && g.shown_ms >= c.show_ms { g.fire() }
+    if !g.pressing(c) { return pad.State {} }
+    let rest = g.fired_ms_ago >= lead(c)
+    pad.State {
+        buttons: if rest { c.buttons & 0xFFFF } else { 0 }
+        l2: if (c.buttons & USE_L2) != 0 { 255 } else { 0 }
+        r2: if rest && (c.buttons & USE_R2) != 0 { 255 } else { 0 }
+    }
+}

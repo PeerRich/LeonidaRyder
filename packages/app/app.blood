@@ -15,6 +15,9 @@ pub enum Msg {
     Metric { metric: ride.Metric }
     ResetTuning
     Webcam
+    Gesture
+    GestureButton { button: u32 }
+    TryGesture
     Center
     Scan
     Connect { device: u32 }
@@ -73,6 +76,7 @@ pub enum Dial {
     CadenceStart, CadenceFull, CadenceSprint, CadenceMax, SpeedStart, SpeedFull, SpeedSprint, SpeedMax
     ThrottleMin, ThrottleCurve, TapMin, TapMax, TapCurve, BrakeStrength, BrakeDelay
     Deadzone, FullLean, Sensitivity, LeanCurve, Smoothing
+    GestureShow, GesturePress, GestureCooldown
     Bitrate
 }
 
@@ -95,6 +99,10 @@ pub struct App {
     pub moving_ms: f64 = 0.0
     pub camera: i32 = mac.CAMERA_OFF
     pub landmarks: mac.Landmarks = mac.Landmarks {}
+    pub fingers: mac.Hands = mac.Hands {}
+    /// The picture `gesture` last took in.
+    pub looked_at: u64 = 0
+    pub gesture: ride.Gesture = ride.Gesture {}
     pub scanning: bool = false
     pub setup: Setup = Setup {}
     pub errands: Vec<Errand> = []
@@ -128,6 +136,7 @@ pub fn App.dial(s: App, d: Dial) -> f64 {
         .TapMin => r.tap_min_hz, .TapMax => r.tap_max_hz, .TapCurve => r.tap_curve
         .BrakeStrength => r.brake_strength, .BrakeDelay => r.brake_delay_ms
         .Deadzone => l.deadzone, .FullLean => l.full, .Sensitivity => l.sensitivity, .LeanCurve => l.curve, .Smoothing => l.smoothing_ms
+        .GestureShow => s.settings.gesture.show_ms, .GesturePress => s.settings.gesture.press_ms, .GestureCooldown => s.settings.gesture.cooldown_ms
         .Bitrate => s.settings.video.kbps.to_f64() / 1000.0
     }
 }
@@ -157,6 +166,9 @@ priv fn App.turn(mut s: App, d: Dial, x: f64) {
         .Sensitivity => { s.settings.ride.lean.sensitivity = x }
         .LeanCurve => { s.settings.ride.lean.curve = x }
         .Smoothing => { s.settings.ride.lean.smoothing_ms = x }
+        .GestureShow => { s.settings.gesture.show_ms = x }
+        .GesturePress => { s.settings.gesture.press_ms = x }
+        .GestureCooldown => { s.settings.gesture.cooldown_ms = x }
         .Bitrate => { s.settings.video.kbps = std.f64.round(x * 1000.0).to_u32() }
     }
     s.unsaved = true
@@ -169,7 +181,11 @@ pub fn App.advance(mut s: App, dt_ms: f64) {
     } else if s.simulate { s.ryde.lean.observe(.Some(s.sim_lean + s.ryde.lean.center)) }
     let speed = s.speed()
     let bike = s.ryde.step(s.settings.ride, s.cadence(), speed, dt_ms)
-    s.pad = pad.merge(bike, s.hands)
+    if s.camera == mac.CAMERA_ON && s.settings.gesture.on && s.fingers.number != s.looked_at {
+        s.looked_at = s.fingers.number
+        s.gesture.observe(middle_finger(s.fingers, s.landmarks.aspect))
+    }
+    s.pad = pad.merge(pad.merge(bike, s.hands), s.gesture.step(s.settings.gesture, dt_ms))
     s.distance_m += speed / 3600.0 * dt_ms
     if speed > 0.0 || s.cadence() > 0.0 { s.moving_ms += dt_ms }
 }
@@ -210,6 +226,9 @@ pub fn App.on(mut s: App, move msg: Msg) {
         .Metric { metric } => { s.settings.ride.drive.metric = metric; s.unsaved = true }
         .ResetTuning => { s.settings.ride = ride.Config {}; s.unsaved = true }
         .Webcam => { s.settings.webcam = !s.settings.webcam; s.unsaved = true }
+        .Gesture => { s.settings.gesture.on = !s.settings.gesture.on; s.unsaved = true }
+        .GestureButton { button } => { s.settings.gesture.buttons = s.settings.gesture.buttons ^ button; s.unsaved = true }
+        .TryGesture => { s.gesture.fire() }
         .Center => { s.ryde.lean.calibrate(); s.settings.lean_center = s.ryde.lean.center; s.unsaved = true }
         .Scan => { s.scanning = !s.scanning }
         .Connect { device } => {
