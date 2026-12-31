@@ -1,0 +1,92 @@
+---
+---
+<div class="demo frame" id="demo">
+  <svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMax slice" class="demo-road" aria-hidden="true">
+    <g fill="none" stroke-linecap="round">
+      <path data-road stroke="#8A8FD6" stroke-opacity=".35" stroke-width="92" />
+      <path data-road stroke="#24264F" stroke-width="80" />
+      <path data-road data-dash stroke="#F5E9E0" stroke-width="5" stroke-dasharray="22 26" />
+    </g>
+    <g data-ryder>
+      <path d="M200 296v64" stroke="#F0507A" stroke-width="14" stroke-linecap="round" />
+      <path d="M180 312q20-12 40 0" stroke="#F0507A" stroke-width="8" stroke-linecap="round" fill="none" />
+      <circle cx="200" cy="330" r="15" fill="#F5E9E0" />
+    </g>
+  </svg>
+  <div class="demo-panel">
+    <p class="demo-state" role="status"><span data-state>Pedaling</span><span data-steer>straight ahead</span></p>
+    <label>
+      <span>Cadence <output data-out="cadence">60 rpm</output></span>
+      <input type="range" data-in="cadence" min="0" max="120" value="60" />
+    </label>
+    <label>
+      <span>Lean <output data-out="lean">Centered</output></span>
+      <input type="range" data-in="lean" min="-30" max="30" value="0" />
+    </label>
+    <label>
+      <span>Sprint threshold <output data-out="threshold">85 rpm</output></span>
+      <input type="range" data-in="threshold" min="60" max="110" value="85" />
+    </label>
+    <p class="note">This sketch runs on sliders, not on the app. The numbers are examples, and the real defaults aren’t set yet.</p>
+  </div>
+</div>
+
+<script>
+  const root = document.querySelector<HTMLElement>('#demo')!;
+  const one = <T extends Element>(s: string) => root.querySelector<T>(s)!;
+  const input = (n: string) => one<HTMLInputElement>(`[data-in="${n}"]`);
+  const out = (n: string, text: string) => (one(`[data-out="${n}"]`).textContent = text);
+  const roads = root.querySelectorAll('[data-road]');
+  const dash = one<SVGPathElement>('[data-dash]');
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const DEADZONE = 4;
+
+  let cadence = 60;
+  let offset = 0;
+  let last = 0;
+  let frame = 0;
+  let visible = false;
+
+  function render() {
+    cadence = input('cadence').valueAsNumber;
+    const lean = input('lean').valueAsNumber;
+    const threshold = input('threshold').valueAsNumber;
+    const steering = Math.abs(lean) > DEADZONE;
+    const bend = steering ? lean : 0;
+    const side = lean < 0 ? 'left' : 'right';
+
+    const state = cadence === 0 ? 'Coasting' : cadence >= threshold ? 'Sprinting' : 'Pedaling';
+    one('[data-state]').textContent = state;
+    one('[data-steer]').textContent = steering ? `steering ${side}` : 'straight ahead';
+    root.dataset.mode = state;
+    out('cadence', `${cadence} rpm`);
+    out('threshold', `${threshold} rpm`);
+    out('lean', steering ? `${Math.abs(lean)}° ${side}` : 'Centered');
+
+    const d = `M200 440C200 300 ${200 + bend} 200 ${200 + bend * 6} -40`;
+    roads.forEach((r) => r.setAttribute('d', d));
+    one('[data-ryder]').setAttribute('transform', `rotate(${bend * 0.7} 200 340)`);
+    run();
+  }
+
+  function tick(now: number) {
+    const dt = Math.min(now - last, 50);
+    last = now;
+    offset = (offset + dt * cadence * 0.0035) % 48;
+    dash.style.strokeDashoffset = String(offset);
+    frame = visible && cadence > 0 && !still.matches ? requestAnimationFrame(tick) : 0;
+  }
+  function run() {
+    if (frame || !visible || cadence === 0 || still.matches) return;
+    last = performance.now();
+    frame = requestAnimationFrame(tick);
+  }
+
+  root.addEventListener('input', render);
+  still.addEventListener('change', run);
+  new IntersectionObserver(([e]) => {
+    visible = e.isIntersecting;
+    run();
+  }).observe(root);
+  render();
+</script>

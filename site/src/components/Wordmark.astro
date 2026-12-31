@@ -1,0 +1,7 @@
+---
+import { wordmark } from '../lib/wordmark.mjs';
+interface Props { layout?: 'inline' | 'stacked'; class?: string }
+const { layout = 'inline', class: className } = Astro.props;
+const w = wordmark[layout];
+---
+<svg class={className} viewBox={`0 0 ${w.width} ${w.height}`} role="img" aria-label="LeonidaRyder" set:html={w.body} />
