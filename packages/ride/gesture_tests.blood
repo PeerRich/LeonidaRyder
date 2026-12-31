@@ -51,6 +51,22 @@ test "gesture: left and right hands, mirrored and tilted, near and far" {
     assert !is_middle_finger(moved(right) { p => Point { x: p.x * 0.1, y: p.y * 0.1 } }, 1.0)
 }
 
+test "gesture: index joints drawn on the raised middle finger still count" {
+    let h = hand(false, BIRD)
+    // Seen in photos: the index finger's chain starts at its own knuckle and ends on the middle finger.
+    h[6].at = Point { x: 0.466, y: 0.6 }
+    h[7].at = Point { x: 0.478, y: 0.65 }
+    h[8].at = Point { x: 0.484, y: 0.69 }
+    assert is_middle_finger(h, 1.0)
+    // Beside the middle finger it is a second finger.
+    h[8].at.x = 0.45
+    assert !is_middle_finger(h, 1.0)
+    // Pointing with the index finger, the middle one curled.
+    let pointing = hand(false, [true, false, false, false])
+    pointing[8].at.x = 0.484
+    assert !is_middle_finger(pointing, 1.0)
+}
+
 test "gesture: a hand seen in part is not guessed at" {
     for hidden in [0u64, 9, 10, 12, 5, 8, 13, 16] {
         let h = hand(false, BIRD)

@@ -172,7 +172,7 @@ priv fn pin_step(mut v: ui.View<Msg>, s: App) {
     words(mut v, "on", "If Link Device is grey, turn on Enable Remote Play first. Leave the PIN on the TV while you type it here:")
     pin_boxes(mut v, s.setup.pin)
     if s.busy { words(mut v, "wait", "Pairing with your PS5…") } else if s.setup.pin.len() == 8 { big_button(mut v, "go", "Pair", .Pair) } else { words(mut v, "left", "${8 - s.setup.pin.len()} digits to go") }
-    v.on_key(.Enter, ui.Mods {}, .Pair)
+    v.key(.Enter, ui.Mods {}, .Pair)
 }
 
 priv fn done_step(mut v: ui.View<Msg>, s: App, p: rp.Paired) {

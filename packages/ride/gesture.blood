@@ -34,8 +34,10 @@ pub struct GestureConfig {
     pub cooldown_ms: f64 = 1500.0
 }
 
-/// How sure Vision has to be of a joint.
+/// How sure Vision has to be of a joint. In photos it finds curled fingertips and wrists in the right place but doubts them.
 priv const SURE: f64 = 0.3
+priv const SURE_WRIST: f64 = 0.2
+priv const SURE_TIP: f64 = 0.12
 /// The finger may be lost this long, as single pictures often miss it.
 priv const GAP_MS: f64 = 150.0
 /// With no new picture for this long, nothing is being shown.
@@ -51,10 +53,19 @@ priv fn apart(a: Joint, b: Joint, aspect: f64) -> f64 { std.f64.hypot((a.at.x - 
 /// Distances do not care which hand it is, how it is turned, or whether the picture is mirrored.
 priv fn finger(hand: [Joint], first: u64, aspect: f64) -> Finger {
     let (knuckle, middle, tip) = (hand[first], hand[first + 1], hand[first + 3])
-    if hand[0].sure < SURE || knuckle.sure < SURE || middle.sure < SURE || tip.sure < SURE { return .Unseen }
+    if hand[0].sure < SURE_WRIST || knuckle.sure < SURE || middle.sure < SURE || tip.sure < SURE_TIP { return .Unseen }
     let reach = apart(tip, hand[0], aspect)
     let joint = apart(middle, hand[0], aspect)
     if reach >= joint * 1.15 && joint > apart(knuckle, hand[0], aspect) { .Up } else if reach <= joint * 1.02 { .Curled } else { .Between }
+}
+
+/// How far `p` is from the line on which the middle finger lies, or from its tip if that is nearer.
+priv fn from_middle(hand: [Joint], p: Joint, aspect: f64) -> f64 {
+    let (knuckle, joint) = (hand[9], hand[10])
+    let (dx, dy) = ((joint.at.x - knuckle.at.x) * aspect, joint.at.y - knuckle.at.y)
+    let (px, py) = ((p.at.x - knuckle.at.x) * aspect, p.at.y - knuckle.at.y)
+    let off = std.f64.abs(dx * py - dy * px) / std.f64.max(std.f64.hypot(dx, dy), 0.001)
+    std.f64.min(off, apart(p, hand[12], aspect))
 }
 
 /// The middle finger up while index, ring and little finger are curled. The thumb may do what it likes.
@@ -62,14 +73,24 @@ priv fn finger(hand: [Joint], first: u64, aspect: f64) -> Finger {
 pub fn is_middle_finger(hand: [Joint], aspect: f64) -> bool {
     if hand.len() != HAND_JOINTS { return false }
     let index = finger(hand, 5, aspect)
-    let ring = finger(hand, 13, aspect)
+    let middle = finger(hand, 9, aspect)
     let little = finger(hand, 17, aspect)
     // The little finger is often hidden behind the others.
-    if !(finger(hand, 9, aspect) is .Up) || !(index is .Curled) || !(ring is .Curled) || little is .Up || little is .Between { return false }
+    if !(finger(hand, 13, aspect) is .Curled) || little is .Up || little is .Between { return false }
+    let palm = apart(hand[9], hand[0], aspect)
     // Specks far away are not worth guessing about.
-    if apart(hand[9], hand[0], aspect) < 0.03 { return false }
-    let others = std.f64.max(apart(hand[8], hand[0], aspect), apart(hand[16], hand[0], aspect))
-    apart(hand[12], hand[0], aspect) >= others * 1.3
+    if palm < 0.03 { return false }
+    let raised = apart(hand[12], hand[0], aspect)
+    let others = apart(hand[16], hand[0], aspect)
+    if index is .Curled {
+        if !(middle is .Up) { return false }
+        others = std.f64.max(others, apart(hand[8], hand[0], aspect))
+    } else {
+        // Vision often puts the index finger's joints on the raised middle finger. Two real fingers are a finger's width apart.
+        if !(index is .Up) || middle is .Curled || middle is .Unseen || from_middle(hand, hand[8], aspect) > palm * 0.12 { return false }
+        raised = std.f64.max(raised, apart(hand[8], hand[0], aspect))
+    }
+    raised >= others * 1.3
 }
 
 /// Turns what single pictures show into one press per raised finger.

@@ -173,7 +173,7 @@ priv fn camera_text(state: i32) -> str {
 /// Lights up while the webcam sees the gesture, and brighter while its buttons are down.
 priv fn gesture_lamp(mut v: ui.View<Msg>, key: str, s: App) {
     let c = s.settings.gesture
-    let (bg, color, words) = if s.gesture.pressing(c) { (PINK, NIGHT, "Middle finger sent") } else if s.gesture.showing() { (SOFT, NIGHT, "Middle finger seen") } else { (RAISED, SOFT, "No middle finger") }
+    let (bg, color, words) = if s.gesture.pressing(c) { (PINK, NIGHT, "Giving the middle finger") } else if s.gesture.showing() { (SOFT, NIGHT, "Middle finger seen") } else { (RAISED, SOFT, "No middle finger") }
     let st = v.style(ui.Style { bg: .Some(ink(bg)), radius: 11.0 })
     v.row(key, ui.Box { w: .Hug, pad: ui.Insets.xy(12.0, 4.0), style: st }) { mut v => text_as(mut v, "t", words, 12.0, ui.FACE_SEMIBOLD, color) }
 }
@@ -187,9 +187,9 @@ priv fn gesture_panel(mut v: ui.View<Msg>, s: App) {
                 gesture_lamp(mut v, "lamp", s)
                 if s.camera != mac.CAMERA_ON { soft(mut v, "cam", "Turn the webcam on to use it.") }
                 v.spacer("gap", .Fill, fixed(1.0))
-                button(mut v, "try", "Press the buttons now", .Plain, .TryGesture)
+                button(mut v, "try", "Try it", .Plain, .TryGesture)
             }
-            soft(mut v, "what", "Buttons it presses. R1 is the middle finger in GTA 6 vehicles. Put your gun away with L1 first, or R1 shoots. On foot, choose L2 and R1.")
+            soft(mut v, "what", "Buttons it presses. R1 is the middle finger in GTA 6 vehicles. Put your gun away with L1 first, or R1 shoots. On foot, choose L2 and R1. N does it without the webcam while you ryde.")
             v.row("buttons", ui.Box { gap: 6.0 }) { mut v =>
                 for b in ride.GESTURE_BUTTONS {
                     let chosen = (c.buttons & b.0) != 0
@@ -398,8 +398,8 @@ priv fn stage(mut v: ui.View<Msg>, s: App) {
             }
         }
     }
-    v.on_key(.Escape, ui.Mods {}, .Stop)
-    for k in [(0x68u32, Msg.Hud), (0x66u32, Msg.Fullscreen), (0x67u32, Msg.Center)] { v.on_key(.Char { ch: k.0 }, ui.Mods {}, k.1.clone()) }
+    v.key(.Escape, ui.Mods {}, .Stop)
+    for k in [(0x68u32, Msg.Hud), (0x66u32, Msg.Fullscreen), (0x67u32, Msg.Center), (0x6Eu32, Msg.TryGesture)] { v.key(.Char { ch: k.0 }, ui.Mods {}, k.1.clone()) }
 }
 
 pub fn draw(s: App, mut v: ui.View<Msg>) {
@@ -408,7 +408,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
     let ground = v.style(ui.Style { bg: .Some(ink(NIGHT)) })
     v.row("root", ui.Box { h: .Fill, style: ground }) { mut v =>
         side_bar(mut v, s)
-        for i in 0..PAGES.len() { v.on_key(.Char { ch: 0x31 + i.to_u32() }, ui.Mods { cmd: true }, .Go { page: PAGES[i].0 }) }
+        for i in 0..PAGES.len() { v.key(.Char { ch: 0x31 + i.to_u32() }, ui.Mods { cmd: true }, .Go { page: PAGES[i].0 }) }
         v.scroll("page", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 24.0, top: 40.0, right: 24.0, bottom: 24.0 } }) { mut v =>
             match s.page {
                 .Ryde => ryde_page(mut v, s, w - 244.0)

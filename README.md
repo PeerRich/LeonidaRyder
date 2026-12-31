@@ -99,6 +99,21 @@ If the numbers stay at zero, open **Bluetooth debug**. It lists all devices, the
 
 If the camera loses you for 0.4 seconds, the stick returns to the centre. Camera pictures stay on the Mac and are never saved.
 
+## Give the middle finger
+
+![The middle finger settings on the Lean page](docs/screenshots/v003-gesture.png)
+
+Raise your middle finger to the webcam, with the other fingers curled, and your character does the same. It is off at first. Turn it on under **Lean**, together with the webcam.
+
+By default it presses **R1** for 0.6 seconds. GTA 6's own help page, *Taunting While Driving*, says ["Press R1 while in a vehicle to give the middle finger"](https://allthings.how/gta-6-middle-finger/).
+
+- **Put your gun away first** with L1 (Q on the keyboard). With a gun out, R1 shoots. That is why the gesture is off at first.
+- On foot, the game wants L2 held on a person and then R1. Choose both **L2** and **R1**; the app presses L2 a quarter of a second earlier.
+- You can choose any buttons, how long to show the finger (0.3 seconds), how long the buttons stay down, and the pause before the next one (1.5 seconds). Lower your hand before you do it again.
+- Press N while playing to do it without the webcam, also when the gesture is off.
+
+Hold your hand upright, about shoulder height, with the back of it to the camera. A hand very close to the camera or far away is often missed. Leaning keeps working meanwhile.
+
 ## GTA 6 controls and tuning
 
 ![The Tuning page](docs/screenshots/tuning.png)
@@ -108,7 +123,21 @@ If the camera loses you for 0.4 seconds, the stick returns to the centre. Camera
 | Pedal | R2, stronger the faster you pedal |
 | Pedal fast | R2 plus repeated Cross taps |
 | Lean | Left stick X |
+| Raise your middle finger, if turned on | R1 |
 | Stop pedalling | R2 released; optionally L2 for a moment |
+
+### Pedalling backwards
+
+**The app cannot tell that you pedal backwards, because the bike does not say so.** The Bluetooth data has no direction:
+
+| Bike sends | Direction? |
+| --- | --- |
+| FTMS Indoor Bike Data (`0x2AD2`) | No. [Speed and cadence are unsigned numbers](https://bitbucket.org/bluetooth-SIG/public/src/main/gss/org.bluetooth.characteristic.indoor_bike_data.yaml), and no flag stands for direction. The same standard does have a "Movement Direction" flag, but [only for cross trainers](https://bitbucket.org/bluetooth-SIG/public/src/main/gss/org.bluetooth.characteristic.cross_trainer_data.yaml) |
+| FitShow (`0xFFF0`) | None that we know of. Speed and cadence are unsigned in the frames this app reads. FitShow has not published the format |
+| CSC (`0x2A5B`), pedals | No. The counter only counts turns |
+| CSC (`0x2A5B`), wheel | Rarely. The [standard](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/CSCS_v1.0/out/en/index-en.html) lets the counter go down "if the bicycle is rolled in reverse", but does not require it. We know of no exercise bike that does. The app treats it as standing still |
+
+Backward turns probably either count like forward ones or not at all, depending on the sensor in the bike. To brake or reverse, hold Z on the keyboard or L2 on a controller, or turn on **Brake when you stop pedalling**.
 
 The mapping is a starting point. We have not checked how GTA 6 reacts to it. These are the defaults:
 
@@ -157,6 +186,7 @@ While playing (here with a test stream from a pretend PS5):
 | H | Hides or shows the HUD |
 | F | Full screen |
 | G | Calibrates the centre |
+| N | Gives the middle finger |
 
 A game controller connected to the Mac works too. Bike, keyboard and controller add up: buttons combine, and for each stick axis and trigger the stronger input wins.
 
@@ -195,7 +225,7 @@ It has no packages for the macOS frameworks that this app needs. Those are reach
 | `video.m` | VideoToolbox, CoreMedia, CoreVideo | Decodes H.264 and H.265 in hardware, into pictures the window can show |
 | `audio.m` | AVFoundation | Decodes Opus and plays it |
 | `bluetooth.m` | CoreBluetooth | Finds and talks to the bike; Blood gets a plain list of events |
-| `camera.m` | AVFoundation, Vision | Captures the webcam and finds shoulders, head and eyes |
+| `camera.m` | AVFoundation, Vision | Captures the webcam and finds shoulders, head, eyes and finger joints |
 | `input.m` | GameController, Foundation | Reads controllers and held keys, and keeps the display awake |
 | `signin.m` | WebKit, AppKit, Foundation | Shows Sony's sign-in page and reports the address it ends at. Sends the two web requests that turn it into an account ID, because Blood's TLS says not to use it in production yet |
 
@@ -212,7 +242,7 @@ The shims make no decisions about the Ryde. Parsing, mapping and steering are in
 
 - Never tested with a real PS5 or the physical bike.
 - The PlayStation sign-in was tested up to Sony's sign-in form, not with a real account. Catching the final address is tested with a page of our own.
-- The webcam and Bluetooth parts have not been tried with a real camera or bike.
+- The webcam and Bluetooth parts have not been tried with a real camera or bike. The middle finger was tried on photos: it was found in 4 of 7, and wrongly in none of 20 other hand photos, such as fists, thumbs up, pointing and victory signs. The limits were adjusted on those same photos, so expect a real webcam to differ.
 - How GTA 6 reacts to these controls is not verified.
 - The network is not measured before the stream starts. The app tells the PS5 an MTU of 1454 and a round trip of 1 ms.
 - Stopping is noticed late on some bikes. A bike that sends only revolution counters (CSC) counts as stopped after 2.5 seconds without a turn. If a bike goes silent, its last values count for 3 seconds.
@@ -228,9 +258,10 @@ blood check
 blood test
 scripts/check-media.sh
 scripts/check-signin.sh
+scripts/check-hands.sh
 ```
 
-`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address.
+`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims. `check-signin.sh` checks that the sign-in window catches the final address. `check-hands.sh` runs the hand detection, on pictures if you name some.
 
 ## Licence
 

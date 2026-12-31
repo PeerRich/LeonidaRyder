@@ -107,3 +107,53 @@ test "app: a middle finger presses R1 for a while, on top of pedalling and leani
     s.advance(8.0)
     assert s.pad.pressed(pad.UP) && s.pad.r2 == 255 && !s.pad.pressed(pad.R1)
 }
+
+/// Draws the app without a screen and presses one key.
+priv fn press(mut s: App, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let w = ui.Scene.open<Msg>(1024, 1180.0, 780.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Key { key, mods }, draw, { mut s, move m, move c => s.on(move m); c })
+    w.key_handled
+}
+
+test "app: the keys shown while playing work" {
+    let s = App { playing: true, pictures: 1 }
+    assert press(mut s, .Char { ch: 0x68 }, ui.Mods {}) && !s.hud
+    // Also with the numbers hidden, and before the first picture.
+    assert press(mut s, .Char { ch: 0x68 }, ui.Mods {}) && s.hud
+    s.pictures = 0
+    assert press(mut s, .Char { ch: 0x66 }, ui.Mods {})
+    s.ryde.lean.raw = 4.0
+    assert press(mut s, .Char { ch: 0x67 }, ui.Mods {}) && s.ryde.lean.center == 4.0
+    assert press(mut s, .Escape, ui.Mods {}) && s.stopping
+    // The other pages: Command and a number.
+    let t = App {}
+    assert press(mut t, .Char { ch: 0x33 }, ui.Mods { cmd: true }) && t.page == .Lean
+}
+
+test "app: N gives the finger while playing, and the lamp over the game says so" {
+    let s = App { playing: true, pictures: 1 }
+    let w = ui.Scene.open<Msg>(1024, 1180.0, 780.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let lamp = ui.key("stage").child("over").child("line").child("small").child("finger").child("t")
+    assert w.slab.v.decl.find(lamp) is .None
+    w.input_with(mut s, .Key { key: .Char { ch: 0x6E } }, draw, { mut s, move m, move c => s.on(move m); c })
+    s.advance(8.0)
+    assert s.pad.pressed(pad.R1)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert w.slab.v.decl.find(lamp) is .Some(_)
+    assert w.a11y.speak(lamp).contains("Giving the middle finger")
+}
+
+test "app: Enter pairs once the PIN is complete" {
+    let s = App { page: .Console, settings: Settings { host: "10.0.0.5", account_id: "782riWdFIwE=" } }
+    s.setup.host = "10.0.0.5"
+    s.setup.step = .Pin
+    s.setup.pin = "1234567"
+    let _ = press(mut s, .Enter, ui.Mods {})
+    assert !s.busy && s.jobs.is_empty()
+    s.setup.pin = "12345678"
+    assert press(mut s, .Enter, ui.Mods {}) && s.busy && s.jobs[0] is .Pair { .. }
+}
