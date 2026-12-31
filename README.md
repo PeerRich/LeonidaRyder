@@ -147,7 +147,9 @@ The keyboard covers menus and everything the bike has no button for. It works on
 | M | Touchpad button |
 | P | PS |
 
-While playing:
+While playing (here with a test stream from a pretend PS5):
+
+![Playing, with the HUD on top of the picture](docs/screenshots/playing.png)
 
 | Key | Action |
 | --- | --- |
@@ -177,14 +179,14 @@ The protocol core is made of state machines without I/O. `Takion` (the UDP trans
 
 The app has two threads of its own:
 
-- **The app thread** runs the window. Every 8 ms it reads the bike, the webcam's landmarks, the keyboard and the controller, and works out the new controller state.
+- **The app thread** runs the window. Every 8 ms while playing, and every 16 ms otherwise, it reads the bike, the webcam's landmarks, the keyboard and the controller, and works out the new controller state.
 - **The PS5 thread** searches, pairs and plays. It reads the latest controller state and passes video and audio to the decoders.
 
 In `packages/app`, `main.blood` has the window and the loop, `app.blood` the state, `pages.blood` the pages, `worker.blood` the PS5 thread, `controls.blood` the keyboard and controller mapping, and `settings.blood` the saved settings.
 
 ### What Blood could and could not do
 
-Blood handles the window and the interface, sockets, threads, the protocol and the tests. In a separate experiment its window showed live 720p video at about 60 frames per second.
+Blood handles the window and the interface, sockets, threads, the protocol and the tests. The whole app has played a 1080p, 60 frames per second, 15 Mbit/s H.265 test stream with lost packets from a pretend PS5 on the same Mac, using about 6 % of a processor core.
 
 It has no packages for the macOS frameworks that this app needs. Those are reached through five small Objective-C files in `packages/mac/shim`:
 
@@ -207,6 +209,7 @@ The shims make no decisions about the Ryde. Parsing, mapping and steering are in
 ## Known limitations
 
 - Never tested with a real PS5 or the physical bike.
+- The webcam and Bluetooth parts have not been tried with a real camera or bike.
 - How GTA 6 reacts to these controls is not verified.
 - The network is not measured before the stream starts. The app tells the PS5 an MTU of 1454 and a round trip of 1 ms.
 - Stopping is noticed late on some bikes. A bike that sends only revolution counters (CSC) counts as stopped after 2.5 seconds without a turn. If a bike goes silent, its last values count for 3 seconds.

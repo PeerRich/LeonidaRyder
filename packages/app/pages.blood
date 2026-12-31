@@ -117,8 +117,9 @@ priv fn ryde_page(mut v: ui.View<Msg>, s: App, w: f32) {
     }
 }
 
-priv fn radio_text(state: i64) -> str {
-    match state { 0 => "Bluetooth is off for this app until you search.", 2 => "This Mac has no Bluetooth LE.", 3 => "Allow Bluetooth for LeonidaRyder in System Settings, Privacy & Security.", 4 => "Bluetooth is turned off.", 5 => "", _ => "Bluetooth is starting." }
+priv fn radio_text(s: App) -> str {
+    if s.link.radio == 0 && s.scanning { return "Allow Bluetooth when macOS asks." }
+    match s.link.radio { 0 => "Bluetooth is off for this app until you search.", 2 => "This Mac has no Bluetooth LE.", 3 => "Allow Bluetooth for LeonidaRyder in System Settings, Privacy & Security.", 4 => "Bluetooth is turned off.", 5 => "", _ => "Bluetooth is starting." }
 }
 
 priv fn device_row(mut v: ui.View<Msg>, d: ble.Device) {
@@ -145,7 +146,7 @@ priv fn bike_page(mut v: ui.View<Msg>, s: App) {
         v.spacer("gap", .Fill, fixed(1.0))
         scan_button(mut v, s)
     }
-    let radio = radio_text(s.link.radio)
+    let radio = radio_text(s)
     if !radio.is_empty() { soft(mut v, "radio", radio) }
     panel(mut v, "found", "Bikes and sensors", .Fill) { mut v => devices(mut v, s, false) }
     soft(mut v, "hint", "Close FitShow and other bike apps first: most bikes talk to one app at a time.")
@@ -295,7 +296,7 @@ priv fn debug_page(mut v: ui.View<Msg>, s: App, tall: f32) {
         v.spacer("gap", .Fill, fixed(1.0))
         scan_button(mut v, s)
     }
-    let radio = radio_text(s.link.radio)
+    let radio = radio_text(s)
     if !radio.is_empty() { soft(mut v, "radio", radio) }
     let h = std.f32.max(tall - 250.0, 220.0)
     v.row("main", ui.Box { gap: 12.0 }) { mut v =>

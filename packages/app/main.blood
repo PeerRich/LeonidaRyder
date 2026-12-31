@@ -1,8 +1,9 @@
 /// Joins the window, the Mac's devices and the PS5 thread.
 namespace app
 
-/// How often the controller state is worked out and pictures are shown.
+/// How often the controller state is worked out and pictures are shown, while playing and otherwise.
 priv const TICK_MS: i64 = 8
+priv const IDLE_TICK_MS: i64 = 16
 
 priv fn radio(mut s: App, mut buffer: Vec<u8>) needs { mac.Bluetooth } {
     // Bounded, so that a chatty device cannot hold up the window.
@@ -87,9 +88,9 @@ priv fn window(mut s: App, jobs: std.sync.Channel<Job>, news: std.sync.Channel<N
     let save_at: u64 = 0
     loop {
         let more = r.next(mut s,
-            |_s, mut sh| {
+            |s, mut sh| {
                 sh.window(ui.app.MAIN, "LeonidaRyder", 1180.0, 780.0)
-                sh.every("tick", std.time.millis(TICK_MS), Msg.Tick)
+                sh.every("tick", std.time.millis(if s.playing { TICK_MS } else { IDLE_TICK_MS }), Msg.Tick)
             },
             |_id, s, mut v| draw(s, mut v),
             |mut s, move m, mut c| {

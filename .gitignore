@@ -3,3 +3,4 @@
 .toolchain/
 build/
 .DS_Store
+.claude/worktrees/
