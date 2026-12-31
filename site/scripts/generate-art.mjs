@@ -20,6 +20,7 @@ const STYLE = `Style: flat, clean vector-like editorial illustration. Large simp
 
 const BIKE = `stationary upright exercise bike (round enclosed flywheel housing at the front, one crank with two pedals, saddle on a post, upright handlebar, flat floor stabilizer feet, absolutely no road wheels)`;
 
+// Pieces marked raw are sources for generate-rig.mjs and stay in .art-raw.
 const PIECES = {
   hero: {
     size: '2048x1152',
@@ -28,6 +29,16 @@ const PIECES = {
   'hero-tall': {
     size: '1024x1536',
     prompt: `Tall scene. An adult cyclist, a woman in her thirties in a cream tank top and pink shorts, ryding a ${BIKE}. Seen from the side, facing left, leaning into the pedals with effort. She and the bike fill the lower half of the frame, on a flat dark navy ground, fully visible. Behind her a large flat hot pink sun disc sits low, with a few navy and lavender palm silhouettes. The top half of the frame is empty plain deep navy with only a few very faint thin lavender lines, like streets on a city map.`,
+  },
+  'lean-front': {
+    size: '1536x1536',
+    raw: true,
+    prompt: `An adult man in a plain hot pink t-shirt and navy shorts sitting perfectly upright and symmetrical on a ${BIKE}, seen from exactly the front, facing the viewer, calm focused expression, short dark hair. Both hands hold the two ends of a wide upright handlebar at hip height, arms slightly bent, elbows pointing outward and clearly separated from his torso, so there is empty space between each arm and his body. Both knees are visible either side of the slim bike frame. Whole figure and whole bike visible, centered, with margin on all sides. Plain flat navy background with nothing else in it.`,
+  },
+  'room-plate': {
+    size: '1536x1024',
+    raw: true,
+    prompt: `Living room at night, straight-on frontal view of the back wall, no people and no exercise equipment. On the left third: a large television mounted flat on the wall, exactly rectangular and parallel to the picture plane, its screen a plain uniform dark navy rectangle, above a long low media shelf holding one generic plain cream game console box. On the right half: a large sliding window showing navy palm silhouettes and a low hot pink sun over water. The entire lower part and the right half of the floor are empty open floor, plain navy with one flat lavender rug. A small potted plant at the far right edge. Calm, wide, uncluttered.`,
   },
   pedal: {
     size: '1536x1024',
@@ -60,7 +71,7 @@ await Promise.all(
     if (!res.ok) throw new Error(`${name}: ${res.status} ${json.error?.code ?? ''} ${json.error?.type ?? ''}`);
     const png = Buffer.from(json.data[0].b64_json, 'base64');
     await writeFile(new URL(`.art-raw/${name}${suffix}.png`, root), png);
-    if (!suffix) {
+    if (!suffix && !PIECES[name].raw) {
       // The model renders navy a little bluer than the page; lift it toward #2B2D5E.
       await sharp(png).removeAlpha().linear([0.95, 0.93, 0.95], [12, 13, 8]).webp({ quality: 82, effort: 6 }).toFile(new URL(`src/assets/art/${name}.webp`, root).pathname);
     }

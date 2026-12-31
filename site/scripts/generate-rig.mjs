@@ -41,6 +41,18 @@ const LAYERS = {
     transparent: true,
     prompt: `Isolate only the woman's upper body on a fully transparent background: head, hair, both arms, both hands, cream tank top, and her hips in pink shorts. Remove both legs completely, from the hip joint down: no thighs, no knees, no shins, no shoes. The pink shorts end as a smooth rounded hip shape. Remove the exercise bike, handlebar, saddle, sun, palms, skyline and ground. ${KEEP}`,
   },
+  'lean-bike': {
+    src: () => sharp(raw('lean-front.png')).png().toBuffer(),
+    size: '1536x1536',
+    transparent: true,
+    prompt: `Isolate the exercise bike, the man's hips in navy shorts, both legs, both shoes and only his two hands gripping the handlebar on a fully transparent background. Remove his head, neck, torso, pink t-shirt, upper arms, elbows and forearms completely; each hand ends cleanly at the wrist. Remove the navy background. ${KEEP}`,
+  },
+  'lean-body': {
+    src: () => sharp(raw('lean-front.png')).png().toBuffer(),
+    size: '1536x1536',
+    transparent: true,
+    prompt: `Isolate only the man's head, neck and torso in the pink t-shirt on a fully transparent background. Remove both arms completely, including both t-shirt sleeves, so that the shirt ends as a smooth rounded shoulder on each side. Remove his legs, shorts, hands and the entire bike, and complete the lower front of the t-shirt that the bike was covering, ending in a straight hem. Remove the navy background. ${KEEP}`,
+  },
 };
 
 const names = process.argv.slice(2);
