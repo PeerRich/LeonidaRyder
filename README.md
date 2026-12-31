@@ -1,3 +1,230 @@
-# bike
+# LeonidaRyder
 
-Ride a bike in GTA 6: a minimal native macOS PS Remote Play client (based on chiaki-ng) with DH FitLife Bluetooth bike input and webcam lean steering.
+LeonidaRyder lets you play GTA 6 from an indoor bike. It is our own PS5 Remote Play client for the Mac, written in [Blood](https://blood-lang.org).
+
+You pedal a DH FitLife bike, and the app holds R2. Pedal fast, and it taps Cross to sprint. Lean, and the webcam turns that into the left stick. The game runs on your PS5; the Mac shows the picture and sends the controller input.
+
+![The Ryde page with a simulated bike](docs/screenshots/ryde.png)
+
+**It has not been tested with a real PS5 or the physical bike yet.** Tests run against a pretend PS5 and recorded or constructed packets. See [Known limitations](#known-limitations).
+
+This is an unofficial project, not affiliated with Sony, Rockstar Games or DH FitLife.
+
+## Run it
+
+You need a Mac with Apple silicon. For real use you also need a PS5, a Bluetooth bike and a webcam. Without them you can try [Simulation mode](#simulation-mode).
+
+### Download
+
+1. Download `LeonidaRyder-macos-arm64.zip` from [Releases](https://github.com/PeerRich/LeonidaRyder/releases) and unzip it.
+2. Move `LeonidaRyder.app` to Applications and open it.
+3. The app is ad-hoc signed and not notarized, so macOS blocks it the first time. Go to **System Settings > Privacy & Security**, find the message about LeonidaRyder and click **Open Anyway**.
+
+macOS asks for access to Bluetooth, the camera and the local network when the app first uses each one.
+
+### Build
+
+You need the Xcode command line tools for `clang`.
+
+```sh
+scripts/bootstrap.sh   # installs Blood 0.0.28 into .toolchain/
+scripts/build-app.sh   # builds LeonidaRyder.app
+```
+
+## Pair with a PS5
+
+![The PS5 page](docs/screenshots/ps5.png)
+
+1. On the PS5, open **Settings > System > Remote Play** and turn on **Enable Remote Play**.
+2. Put the Mac and the PS5 on the same network.
+3. In LeonidaRyder, open **PS5**. Leave the address empty and click **Search**, or type the PS5's IP address. Host names do not work.
+4. Enter your PSN Account ID (see below).
+5. On the PS5, open **Settings > System > Remote Play > Link Device**. It shows an 8-digit PIN.
+6. Type the PIN, keep it on the TV screen, and click **Pair**.
+7. Click **Start Ryde** on the Ryde page.
+
+If your PS5 user has a login passcode, enter it on the PS5 page too. **Wake PS5** wakes a paired console from rest mode if its rest mode settings allow that.
+
+### Your PSN Account ID
+
+The Account ID is a number tied to your account. It is not your online ID, the name your friends see. The app accepts it in two forms:
+
+- base64: 12 characters ending in `=`
+- the plain decimal number
+
+The app cannot look it up for you. One way to get it is [psn.flipscreen.games](https://psn.flipscreen.games/): enter your online ID and copy the encoded ID. This is a third-party site, so it sees the name you type. It needs your PSN privacy settings to let anyone find you in search; you can change them back afterwards. It never needs your password.
+
+Use the account that is signed in on the PS5.
+
+## Connect the bike
+
+![The Bike page](docs/screenshots/bike.png)
+
+1. Close FitShow and any other bike app, also on your phone. Most bikes talk to one app at a time.
+2. Pedal a little to wake the bike.
+3. Open **Bike**, click **Search**, then **Connect**. The app remembers the bike and reconnects to it.
+
+These Bluetooth services are supported:
+
+| Service | UUID | Gives |
+| --- | --- | --- |
+| Fitness Machine (FTMS) | `0x1826` | Speed, cadence, power, distance |
+| Cycling Speed and Cadence (CSC) | `0x1816` | Speed and cadence, computed from revolution counters |
+| FitShow | `0xFFF0` | Speed, cadence, power, resistance, distance |
+| Heart Rate | `0x180D` | Heart rate |
+
+FitShow bikes answer only when asked, so the app sends two read-only questions in turn. It never sends control commands to the bike.
+
+If the numbers stay at zero, open **Bluetooth debug**. It lists all devices, their services and characteristics, and the raw bytes as they arrive. You can read a value or listen to it there.
+
+![The Bluetooth debug page](docs/screenshots/debug.png)
+
+## Calibrate the lean
+
+![The Lean page](docs/screenshots/lean.png)
+
+1. Put the webcam in front of you with your head and both shoulders in view. If only your face is visible, the app uses its tilt and position instead, which is less exact.
+2. Open **Lean** and click **Turn webcam on**.
+3. Sit the way you Ryde, look at the screen and click **Calibrate Center**. Press G to do the same while playing.
+4. Lean to both sides and watch the two bars: the detected lean, and the steering that results.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Dead zone | 3° | Leans smaller than this do nothing |
+| Lean for full steering | 20° | The lean that pushes the stick all the way |
+| Sensitivity | 1 | Multiplies the lean |
+| Curve | 1.3 | Higher is gentler near the middle |
+| Smoothing | 90 ms | Higher is steadier but slower |
+| Invert steering | off | Swaps left and right |
+
+If the camera loses you for 0.4 seconds, the stick returns to the centre. Camera pictures stay on the Mac and are never saved.
+
+## GTA 6 controls and tuning
+
+![The Tuning page](docs/screenshots/tuning.png)
+
+| You do | The PS5 gets |
+| --- | --- |
+| Pedal | R2, stronger the faster you pedal |
+| Pedal fast | R2 plus repeated Cross taps |
+| Lean | Left stick X |
+| Stop pedalling | R2 released; optionally L2 for a moment |
+
+The mapping is a starting point. We have not checked how GTA 6 reacts to it. These are the defaults:
+
+| Setting | Cadence | Speed |
+| --- | --- | --- |
+| Throttle starts | 15 rpm | 4 km/h |
+| Full throttle | 70 rpm | 24 km/h |
+| Sprint starts | 80 rpm | 28 km/h |
+| Fastest taps | 110 rpm | 40 km/h |
+
+- **Throttle** follows cadence or speed, whichever asks for more. You can choose just one.
+- **R2** starts at 25 % and rises to 100 %. It builds up over about 150 ms and lets go at once.
+- **Sprint** taps Cross 3 to 8 times a second. It ends 5 % below the point where it starts, so it does not flicker.
+- **Brake when you stop pedalling** is off. When on, L2 goes to 50 % after 400 ms and lets go after another 1.5 seconds, because holding it could roll a bike backwards.
+
+If you sprint while cruising, raise **Sprint starts**. If full throttle is too hard to hold, lower **Full throttle**. The defaults are in [`drive.blood`](packages/ride/drive.blood) and [`lean.blood`](packages/ride/lean.blood).
+
+## Keyboard and controller
+
+The keyboard covers menus and everything the bike has no button for. It works on the Ryde page and while playing.
+
+| Key | PS5 |
+| --- | --- |
+| Space or Return | Cross |
+| C | Circle |
+| R | Square |
+| T | Triangle |
+| Arrows | D-pad |
+| Q / E | L1 / R1 |
+| Z / X | L2 / R2 |
+| V / B | L3 / R3 |
+| W A S D | Left stick |
+| I J K L | Right stick |
+| O | Options |
+| Tab | Create |
+| M | Touchpad button |
+| P | PS |
+
+While playing:
+
+| Key | Action |
+| --- | --- |
+| Esc | Ends the session |
+| H | Hides or shows the HUD |
+| F | Full screen |
+| G | Calibrates the centre |
+
+A game controller connected to the Mac works too. Bike, keyboard and controller add up: buttons combine, and for each stick axis and trigger the stronger input wins.
+
+## Simulation mode
+
+Choose **Simulation** on the Ryde page to use the app without a bike. Presets and sliders set cadence, speed and lean, and the drawing shows what would go to the PS5. If the webcam is on, it steers instead of the lean slider. You can also start a session this way; the PS5 gets the last slider values.
+
+## Architecture
+
+| Package | Job |
+| --- | --- |
+| `packages/app` | Window, state, pages, settings and the main loop |
+| `packages/rp` | PS5 Remote Play: discovery, wake-up, pairing, session, stream, ciphers, error correction |
+| `packages/ride` | Turns pedalling and lean into controller input |
+| `packages/ble` | Reads bike packets and decides what to ask of the Bluetooth radio |
+| `packages/pad` | The controller state, and how inputs combine |
+| `packages/mac` | Blood declarations for the macOS shims |
+
+The protocol core is made of state machines without I/O. `Takion` (the UDP transport), `Stream` and `Control` take bytes and the time, and hand back what to send. `session.blood` connects them to sockets. That is why the tests can run a whole session, lose packets and move the clock.
+
+The app has two threads of its own:
+
+- **The app thread** runs the window. Every 8 ms it reads the bike, the webcam's landmarks, the keyboard and the controller, and works out the new controller state.
+- **The PS5 thread** searches, pairs and plays. It reads the latest controller state and passes video and audio to the decoders.
+
+In `packages/app`, `main.blood` has the window and the loop, `app.blood` the state, `pages.blood` the pages, `worker.blood` the PS5 thread, `controls.blood` the keyboard and controller mapping, and `settings.blood` the saved settings.
+
+### What Blood could and could not do
+
+Blood handles the window and the interface, sockets, threads, the protocol and the tests. In a separate experiment its window showed live 720p video at about 60 frames per second.
+
+It has no packages for the macOS frameworks that this app needs. Those are reached through five small Objective-C files in `packages/mac/shim`:
+
+| Shim | Frameworks | Why it exists |
+| --- | --- | --- |
+| `video.m` | VideoToolbox, CoreMedia, CoreVideo | Decodes H.264 and H.265 in hardware, into pictures the window can show |
+| `audio.m` | AVFoundation | Decodes Opus and plays it |
+| `bluetooth.m` | CoreBluetooth | Finds and talks to the bike; Blood gets a plain list of events |
+| `camera.m` | AVFoundation, Vision | Captures the webcam and finds shoulders, head and eyes |
+| `input.m` | GameController, Foundation | Reads controllers and held keys, and keeps the display awake |
+
+The shims make no decisions about the Ryde. Parsing, mapping and steering are in Blood.
+
+## Security
+
+- Neither Blood's cryptography nor the cryptography written here has been audited. This repository has its own AES-128, GMAC and secp256k1, because the standard library lacks what the protocol needs. They are not hardened against timing attacks.
+- Your PS5 pairing keys, Account ID and login passcode are stored unencrypted in `~/Library/Application Support/LeonidaRyder/settings.json`. The app creates that folder so that only your macOS user can read it. Do not share the file: the keys let someone connect to your PS5.
+- **Forget this pairing** removes the keys from the Mac. To revoke them, also remove the device on the PS5.
+
+## Known limitations
+
+- Never tested with a real PS5 or the physical bike.
+- How GTA 6 reacts to these controls is not verified.
+- The network is not measured before the stream starts. The app tells the PS5 an MTU of 1454 and a round trip of 1 ms.
+- Stopping is noticed late on some bikes. A bike that sends only revolution counters (CSC) counts as stopped after 2.5 seconds without a turn. If a bike goes silent, its last values count for 3 seconds.
+- Local network only. There is no sign-in to PSN and no connection from outside your home.
+- Video is H.264 or H.265 without HDR. The app asks for 1080p at 60 frames per second.
+- No haptics, adaptive triggers, motion sensors or microphone.
+
+## Tests
+
+```sh
+export PATH="$PWD/.toolchain/blood-0.0.28:$PATH"
+blood check
+blood test
+scripts/check-media.sh
+```
+
+`blood test` covers the bike packets, the mapping, the ciphers against known vectors, error correction, lost and forged packets, pairing, and a whole session over local sockets with a pretend PS5. `check-media.sh` encodes test pictures and sound and runs them through the video and audio shims.
+
+## Licence
+
+AGPL-3.0. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for protocol credits.
