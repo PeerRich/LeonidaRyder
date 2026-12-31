@@ -12,11 +12,11 @@ export const FOOT = [-44, 82];
 // The hands hold the bar, so the upper body rocks around them.
 export const HANDS = [246, 236];
 
-const STEPS = 40;
-const TAU = Math.PI * 2;
-const deg = (r) => (r * 180) / Math.PI;
-const rad = (d) => (d * Math.PI) / 180;
-const rotate = ([x, y], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+export const STEPS = 40;
+export const TAU = Math.PI * 2;
+export const deg = (r) => (r * 180) / Math.PI;
+export const rad = (d) => (d * Math.PI) / 180;
+export const rotate = ([x, y], a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
 
 // Upper body rock in degrees. Two dips per turn, one for each downstroke.
 const rock = (t) => 0.45 * Math.cos(2 * TAU * (t - 0.05));
@@ -27,6 +27,19 @@ function hipAt(t) {
   return [HANDS[0] + x, HANDS[1] + y];
 }
 
+// Angles for a two-part limb from a to b, measured from straight down with
+// positive swinging left. bend is 1 when the middle joint points left.
+export function limb([ax, ay], [bx, by], upper, lower, bend) {
+  const dx = bx - ax, dy = by - ay;
+  const d = Math.hypot(dx, dy);
+  if (d > (upper + lower) * 0.995) throw new Error(`Limb cannot reach: ${d.toFixed(1)}`);
+  const line = Math.atan2(-dx, dy);
+  return [
+    line + bend * Math.acos((upper ** 2 + d ** 2 - lower ** 2) / (2 * upper * d)),
+    line - bend * Math.acos((lower ** 2 + d ** 2 - upper ** 2) / (2 * lower * d)),
+  ];
+}
+
 // t runs 0 to 1 over a full turn, starting with the pedal at the top.
 export function pose(t) {
   const pedal = [CRANK[0] - CRANK_LENGTH * Math.sin(TAU * t), CRANK[1] - CRANK_LENGTH * Math.cos(TAU * t)];
@@ -35,17 +48,11 @@ export function pose(t) {
   const reach = rotate(FOOT, foot);
   const ankle = [pedal[0] - reach[0], pedal[1] - reach[1]];
   const hip = hipAt(t);
-  const dx = ankle[0] - hip[0], dy = ankle[1] - hip[1];
-  const d = Math.hypot(dx, dy);
-  if (d > (THIGH + SHIN) * 0.995) throw new Error(`Leg cannot reach the pedal at t=${t}`);
-  // Angles are measured from straight down; positive swings the limb left.
-  const line = Math.atan2(-dx, dy);
-  const thigh = line + Math.acos((THIGH ** 2 + d ** 2 - SHIN ** 2) / (2 * THIGH * d));
-  const shin = line - Math.acos((SHIN ** 2 + d ** 2 - THIGH ** 2) / (2 * SHIN * d));
+  const [thigh, shin] = limb(hip, ankle, THIGH, SHIN, 1);
   return { hip, thigh: deg(thigh), knee: deg(shin - thigh), ankle: deg(foot - shin), foot: deg(foot), crank: -360 * t };
 }
 
-const n = (v) => +v.toFixed(3);
+export const n = (v) => +v.toFixed(3);
 const pct = (v) => `${n((v / RIG) * 100)}%`;
 const at = (t) => {
   const p = pose(t);
@@ -60,7 +67,7 @@ const at = (t) => {
 };
 
 // Where the near leg sits when nothing moves.
-export const REST = 0.2;
+const REST = 0.2;
 
 export function css() {
   const parts = ['thigh', 'knee', 'ankle', 'crank', 'pedal', 'body'];

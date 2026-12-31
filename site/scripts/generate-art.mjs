@@ -1,7 +1,7 @@
 // Generates the site artwork with the OpenAI images API.
 //
 //   node scripts/generate-art.mjs                 all pieces
-//   node scripts/generate-art.mjs hero lean       only these
+//   node scripts/generate-art.mjs hero lean-front       only these
 //   MODEL=gpt-image-2.5-sunburst QUALITY=low SUFFIX=-draft node scripts/generate-art.mjs hero
 //
 // Reads OPENAI_API_KEY from the repo root .env.local (gitignored).
@@ -39,18 +39,6 @@ const PIECES = {
     size: '1536x1024',
     raw: true,
     prompt: `Living room at night, straight-on frontal view of the back wall, no people and no exercise equipment. On the left third: a large television mounted flat on the wall, exactly rectangular and parallel to the picture plane, its screen a plain uniform dark navy rectangle, above a long low media shelf holding one generic plain cream game console box. On the right half: a large sliding window showing navy palm silhouettes and a low hot pink sun over water. The entire lower part and the right half of the floor are empty open floor, plain navy with one flat lavender rug. A small potted plant at the far right edge. Calm, wide, uncluttered.`,
-  },
-  pedal: {
-    size: '1536x1024',
-    prompt: `Close-up side view of an adult ryder's lower legs and cream sneakers on the two pedals of a ${BIKE}. The crank and round flywheel housing are centered. One pink arc sweeps around the crank to suggest rotation. Plain navy background with a few faint lavender street-map lines.`,
-  },
-  lean: {
-    size: '1536x1024',
-    prompt: `Three-quarter front view from slightly behind and to the side of an adult man in a pink t-shirt sitting on a ${BIKE}. Directly in front of the handlebar, centered on the bike and facing him, is a plain laptop on a stand at his eye level with its webcam pointed at him. His whole upper body leans clearly to one side, about 20 degrees, while the bike itself stays upright. The laptop screen shows only an abstract cream road curving in the same direction through navy land under a pink sun. Plain navy room with a few faint lavender street-map lines on the wall and one palm silhouette.`,
-  },
-  room: {
-    size: '1536x1024',
-    prompt: `Living room at night with no people: a ${BIKE} facing a small desk with a plain unbranded laptop whose lid is open, and across the room a low shelf with a generic plain cream game console box beside a television that is switched off. A thin pink line runs along the floor from the console to the laptop. Large window with palm silhouettes and a low pink sun disc. Calm, wide, architectural composition in navy and lavender.`,
   },
 };
 

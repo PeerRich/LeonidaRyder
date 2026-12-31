@@ -4,16 +4,18 @@ import '@fontsource-variable/instrument-sans';
 import '../styles.css';
 import quicksand from '@fontsource-variable/quicksand/files/quicksand-latin-wght-normal.woff2?url';
 import instrument from '@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2?url';
-import { Image, getImage } from 'astro:assets';
+import { getImage } from 'astro:assets';
 import Wordmark from '../components/Wordmark.astro';
 import Demo from '../components/Demo.astro';
+import LeanArt from '../components/LeanArt.astro';
+import PedalArt from '../components/PedalArt.astro';
+import RoomArt from '../components/RoomArt.astro';
 import Ryder from '../components/Ryder.astro';
 import Stop from '../components/Stop.astro';
+import { css } from '../lib/pedaling.mjs';
+import { leanCss } from '../lib/leaning.mjs';
 import plateWide from '../assets/art/plate-wide.webp';
 import plateTall from '../assets/art/plate-tall.webp';
-import pedal from '../assets/art/pedal.webp';
-import lean from '../assets/art/lean.webp';
-import room from '../assets/art/room.webp';
 
 const title = 'LeonidaRyder: ryde a real exercise bike in GTA 6';
 const description =
@@ -28,6 +30,10 @@ const tall = await getImage({ src: plateTall, widths: [480, 760, 1024], sizes: '
 const SONY_MAC = 'https://www.playstation.com/en-us/support/games/playstation-remote-play-on-pc-and-mac/';
 const SONY_SETTINGS = 'https://www.playstation.com/en-us/support/games/remote-play-settings/';
 const SONY_TROUBLE = 'https://www.playstation.com/en-us/support/games/ps4-remote-play-connection-troubleshooting/';
+
+// The sign-in page Remote Play clients use to get an account ID.
+const PSN_SIGN_IN =
+  'https://auth.api.sonyentertainmentnetwork.com/2.0/oauth/authorize?service_entity=urn:service-entity:psn&response_type=code&client_id=ba495a24-818c-472b-b12d-ff231c1b5745&redirect_uri=https://remoteplay.dl.playstation.net/remoteplay/redirect&scope=psn:clientapp&request_locale=en_US&ui=pr&service_logo=ps&layout_type=popup&smcid=remoteplay&prompt=always&PlatformPrivacyWs1=minimal';
 
 const nav = [
   ['How it works', '#how'],
@@ -67,6 +73,7 @@ const stops = [
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content={heroAlt} />
     <meta name="twitter:card" content="summary_large_image" />
+    <Fragment set:html={`<style>${css()}${leanCss()}</style>`} />
     <link rel="preload" href={quicksand} as="font" type="font/woff2" crossorigin />
     <link rel="preload" href={instrument} as="font" type="font/woff2" crossorigin />
   </head>
@@ -81,25 +88,26 @@ const stops = [
 
     <main id="main">
       <section class="hero frame">
-        <div class="stage" role="img" aria-label={heroAlt}>
+        <div class="stage anim" role="img" aria-label={heroAlt}>
         <div class="scene">
         <picture>
           <source media="(max-width: 1099px)" srcset={tall.srcSet.attribute} sizes="100vw" width="1024" height="1536" />
           <img src={wide.src} srcset={wide.srcSet.attribute} sizes="100vw" width="2048" height="1152" alt="" fetchpriority="high" />
         </picture>
         <div class="streets"><div></div></div>
-        <Ryder />
+        <Ryder eager />
         </div>
         </div>
         <script is:inline>
-          {
-            // Show the ryder once both images are ready, so legs never appear alone.
-            const hero = document.currentScript.parentElement;
-            const images = [...hero.querySelectorAll('.ryder img')];
-            hero.classList.add('loading');
-            Promise.allSettled(images.map((img) => img.decode())).then(() => hero.classList.remove('loading'));
-            new IntersectionObserver(([entry]) => hero.classList.toggle('away', !entry.isIntersecting)).observe(hero);
+          // Shows a ryder once its images are ready, so legs never appear alone,
+          // and pauses the scene while it is out of view.
+          function animate(scene) {
+            const images = [...scene.querySelectorAll('.ryder img')];
+            scene.classList.add('loading');
+            Promise.allSettled(images.map((img) => img.decode())).then(() => scene.classList.remove('loading'));
+            new IntersectionObserver(([entry]) => scene.classList.toggle('away', !entry.isIntersecting)).observe(scene);
           }
+          animate(document.querySelector('.stage'));
         </script>
         <div class="hero-copy">
           <Wordmark layout="stacked" class="hero-mark" />
@@ -117,7 +125,7 @@ const stops = [
         <p class="lede">LeonidaRyder is our own PS5 Remote Play client, a native Mac app written in <a href="https://blood-lang.org">Blood</a> and built only for ryding in GTA&nbsp;6. It shows your PS5 on the Mac and turns what you do on the bike into input. It’s in development, so this is the plan, not a finished feature list.</p>
 
         <div class="feature">
-          <Image src={pedal} alt="Illustration of a ryder’s feet turning the pedals of an exercise bike" widths={[480, 800, 1200]} sizes="(max-width: 800px) 92vw, 640px" class="frame" />
+          <PedalArt />
           <div>
             <h3>Pedal to go</h3>
             <p>A DH FitLife exercise bike sends your pedaling to the Mac over Bluetooth. The app turns that into the in-game bike’s pedaling. Stop, and you coast.</p>
@@ -125,7 +133,7 @@ const stops = [
         </div>
 
         <div class="feature flip">
-          <Image src={lean} alt="Illustration of a man leaning to one side on an exercise bike, with a laptop in front of him showing a curving road" widths={[480, 800, 1200]} sizes="(max-width: 800px) 92vw, 640px" class="frame" />
+          <LeanArt />
           <div>
             <h3>Lean to steer</h3>
             <p>The Mac’s webcam watches how far your upper body tips. Lean left to steer left, lean right to steer right. The exercise bike itself stays put.</p>
@@ -139,7 +147,7 @@ const stops = [
         </div>
 
         <div class="feature">
-          <Image src={room} alt="Illustration of a living room at night with an exercise bike, a laptop on a desk and a game console under a television" widths={[480, 800, 1200]} sizes="(max-width: 800px) 92vw, 640px" class="frame" />
+          <RoomArt />
           <div>
             <h3>The game stays on your PS5</h3>
             <p>GTA 6 runs on the console. Remote Play streams the picture to your Mac and carries your input back, so the Mac never runs the game.</p>
@@ -182,7 +190,7 @@ const stops = [
               <p>To pair with a PS5, LeonidaRyder needs your PSN account ID. That’s a number tied to your account, not the online ID your friends see. It’s usually written in base64, a short string of letters and digits that ends in <code>=</code>.</p>
               <p>The plan is two ways to provide it:</p>
               <ul>
-                <li><b>Sign in.</b> You log in on Sony’s own page and the app fills in the account ID.</li>
+                <li><b>Sign in.</b> You log in on <a href={PSN_SIGN_IN} target="_blank" rel="noopener">Sony’s own page</a> and the app fills in the account ID.</li>
                 <li><b>Enter it by hand.</b> If you already know your account ID, paste it in, either in base64 or as the plain number.</li>
               </ul>
               <p>Use the account that’s signed in on the PS5. When a sign-in flow gives you a redirect link or token, treat it like a password and don’t share it.</p>
@@ -293,5 +301,8 @@ const stops = [
       <p>LeonidaRyder is an unofficial project. It is not affiliated with, endorsed by or sponsored by Sony Interactive Entertainment, Rockstar Games, Take-Two Interactive or DH FitLife. PlayStation, PS5, Grand Theft Auto, GTA and all other trademarks belong to their respective owners.</p>
       <p>The illustrations are original and were generated with AI.</p>
     </footer>
+    <script is:inline>
+      document.querySelectorAll('.art').forEach(animate);
+    </script>
   </body>
 </html>

@@ -1,0 +1,36 @@
+---
+import Ryder from './Ryder.astro';
+const FROM = 62, TO = 92;
+const values = Array.from({ length: (TO - FROM) / 2 + 1 }, (_, i) => FROM + i * 2);
+---
+<div class="art frame anim pedal-art" role="img" aria-label="Illustration of a ryder’s legs turning the pedals of an exercise bike while a cadence counter climbs">
+  <div class="streets"><div></div></div>
+  <div class="sun"></div>
+  <Ryder />
+  <div class="cadence" aria-hidden="true">
+    <div class="reel"><div>{values.map((v) => <span>{v}</span>)}</div></div>
+    <small>rpm</small>
+  </div>
+</div>
+
+<script>
+  const art = document.querySelector<HTMLElement>('.pedal-art')!;
+  const reel = art.querySelector<HTMLElement>('.reel > div')!;
+  const values = [...reel.children].map((el) => Number(el.textContent));
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  let i = 5;
+  let hold = 0;
+
+  function show() {
+    reel.style.transform = `translateY(${(-100 * i) / values.length}%)`;
+    // One turn lasts a second at 60 rpm, so the legs keep pace with the number.
+    for (const a of art.querySelector('.ryder')!.getAnimations({ subtree: true })) a.updatePlaybackRate(values[i] / 60);
+  }
+  setInterval(() => {
+    if (still.matches || art.classList.contains('away') || document.hidden) return;
+    if (i < values.length - 1) i++;
+    else if (++hold > 4) i = hold = 0;
+    show();
+  }, 450);
+  show();
+</script>

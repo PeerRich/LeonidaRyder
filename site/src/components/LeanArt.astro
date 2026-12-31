@@ -1,0 +1,63 @@
+---
+// Front view, as the webcam sees it. The upper body turns around the hips and
+// the arms bend to keep the hands on the bar.
+import { getImage } from 'astro:assets';
+import bike from '../assets/art/lean-bike.webp';
+import body from '../assets/art/lean-body.webp';
+import { LEAN_RIG, PIVOT, SHOULDERS, UPPER_ARM } from '../lib/leaning.mjs';
+
+const bikeImg = await getImage({ src: bike, width: 700, quality: 80 });
+const bodyImg = await getImage({ src: body, width: 560, quality: 82 });
+const pct = (v: number) => `${((v / LEAN_RIG) * 100).toFixed(4)}%`;
+const box = (x: number, y: number, w: number, h: number) => `left:${pct(x)};top:${pct(y)};width:${pct(w)};height:${pct(h)}`;
+const origin = ([x, y]: number[]) => `transform-origin:${pct(x)} ${pct(y)}`;
+
+// Bounds from scripts/build-rig.mjs, times 8/9.
+const bounds = { bike: { x: 247.9, y: 195.8, w: 304.7, h: 566.1 }, body: { w: 409.3, h: 622.4 } };
+
+// The body was drawn larger than the bike; scale it and seat its hem at the hips.
+const K = 0.44;
+const b = bounds.body;
+const bodyBox = box(PIVOT[0] - (b.w * K) / 2, 270 - b.h * K, b.w * K, b.h * K);
+const arms = [
+  { key: 'l', at: SHOULDERS.left, out: 1 },
+  { key: 'r', at: SHOULDERS.right, out: -1 },
+];
+---
+<div class="art frame anim lean-art" role="img" aria-label="Illustration of a ryder on an exercise bike, seen by the webcam, leaning from side to side while a steering indicator follows">
+  <div class="streets"><div></div></div>
+  <div class="lean-rig" aria-hidden="true">
+    <div class="l-move l-body" style={origin(PIVOT)}>
+      <img class="r-part" style={bodyBox} src={bodyImg.src} width={bodyImg.attributes.width} height={bodyImg.attributes.height} alt="" loading="lazy" />
+    </div>
+    {arms.map(({ key, at, out }) => (
+      <div class={`l-move l-${key}a`} style={origin(at)}>
+        <svg class="r-part" style={box(at[0] - 30, at[1] - 30, 60, 120)} viewBox="-30 -30 60 120">
+          <g transform={`scale(${out} 1)`}>
+            <path d="M-17 0C-18 26 -17 46 -15 64A15 15 0 0 0 15 64C16 46 18 26 18 0A17.5 17.5 0 0 0 -17 0Z" fill="#f6b88a" />
+            <path d="M18 0C18 26 16 46 15 64A15 15 0 0 1 8 77C10 50 9 26 8 0Z" fill="#e09a6c" />
+            <path d="M-20 0C-21 14 -22 26 -21 36Q0 44 20 38C21 26 21 14 20 0A20 20 0 0 0 -20 0Z" fill="#f0507a" />
+            <path d="M-21 31L-21 36Q0 44 20 38L20 33Q0 39 -21 31Z" fill="#cf3b64" />
+          </g>
+        </svg>
+        <div class={`l-move l-${key}f`} style={origin([at[0], at[1] + UPPER_ARM])}>
+          <svg class="r-part" style={box(at[0] - 30, at[1] + UPPER_ARM - 30, 60, 110)} viewBox="-30 -30 60 110">
+            <g transform={`scale(${out} 1)`}>
+              <path d="M-15 0C-17 20 -13 40 -10 62H10C12 40 16 20 15 0A15 15 0 0 0 -15 0Z" fill="#f6b88a" />
+              <path d="M15 0C16 20 12 40 10 62H4C8 40 9 20 8 -12A15 15 0 0 1 15 0Z" fill="#e09a6c" />
+            </g>
+          </svg>
+        </div>
+      </div>
+    ))}
+    <img class="r-part" style={box(bounds.bike.x, bounds.bike.y, bounds.bike.w, bounds.bike.h)} src={bikeImg.src} width={bikeImg.attributes.width} height={bikeImg.attributes.height} alt="" loading="lazy" />
+    <div class="l-move l-body" style={origin(PIVOT)}>
+      <svg class="r-part" style={box(290, -30, 220, 190)} viewBox="290 -30 220 190" fill="none" stroke="#f5e9e0" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M334 10V-4Q334 -18 348 -18H362M438 -18H452Q466 -18 466 -4V10M466 92V104Q466 118 452 118H438M362 118H348Q334 118 334 104V92" />
+        <path d={`M${SHOULDERS.left}L${SHOULDERS.right}`} stroke-width="3" stroke-dasharray="1 8" />
+        {[SHOULDERS.left, SHOULDERS.right].map(([x, y]) => <circle cx={x} cy={y} r="5" fill="#f5e9e0" stroke="none" />)}
+      </svg>
+    </div>
+  </div>
+  <div class="steering" aria-hidden="true"><i></i><div class="l-move l-knob"></div></div>
+</div>

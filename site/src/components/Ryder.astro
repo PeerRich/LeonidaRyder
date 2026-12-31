@@ -4,7 +4,10 @@
 import bike from '../assets/art/bike.webp';
 import torso from '../assets/art/torso.webp';
 import { getImage } from 'astro:assets';
-import { css, RIG, HIP, CRANK, CRANK_LENGTH, THIGH, SHIN, HANDS, REST } from '../lib/pedaling.mjs';
+import { RIG, HIP, CRANK, CRANK_LENGTH, THIGH, SHIN, HANDS } from '../lib/pedaling.mjs';
+
+interface Props { eager?: boolean }
+const load = Astro.props.eager ? ({ fetchpriority: 'high' } as const) : ({ loading: 'lazy' } as const);
 
 const bikeImg = await getImage({ src: bike, width: 900, quality: 80 });
 const torsoImg = await getImage({ src: torso, width: 900, quality: 82 });
@@ -26,15 +29,14 @@ const legs = {
   far: { skin: '#cc8058', light: '#cc8058', shade: '#b46d48', short: '#b92f63', shortLight: '#b92f63', shortShade: '#a32655', sock: '#dccab0', shoe: '#dccbb2', shoeShade: '#c2ad8e', sole: '#e8dcc6' },
 };
 ---
-<Fragment set:html={`<style>${css()}</style>`} />
-<div class="ryder" style={`--rest:${REST}`} aria-hidden="true">
+<div class="ryder" aria-hidden="true">
   {(['far', 'near'] as const).map((side) => {
     const c = legs[side];
     return (
       <Fragment>
         {side === 'near' && (
           <Fragment>
-            <img class="r-part" style={box(186.3, 167.6, 564.8, 672.7)} src={bikeImg.src} width={bikeImg.attributes.width} height={bikeImg.attributes.height} alt="" fetchpriority="high" />
+            <img class="r-part" style={box(186.3, 167.6, 564.8, 672.7)} src={bikeImg.src} width={bikeImg.attributes.width} height={bikeImg.attributes.height} alt="" {...load} />
             <div class="r-wheel" style={origin(WHEEL)}>
               <svg class="r-part" style={box(WHEEL[0] - 84, WHEEL[1] - 84, 168, 168)} viewBox="-84 -84 168 168">
                 <circle r="76" fill="#24264f" stroke="#8a8fd6" stroke-width="9" />
@@ -62,7 +64,7 @@ const legs = {
           </div>
           {side === 'near' && (
             <div class="r-body" style={origin(HANDS)}>
-              <img class="r-part" style={box(195 + 68 * BODY, -120 + 131.3 * BODY, 714.8 * BODY, 611.7 * BODY)} src={torsoImg.src} width={torsoImg.attributes.width} height={torsoImg.attributes.height} alt="" fetchpriority="high" />
+              <img class="r-part" style={box(195 + 68 * BODY, -120 + 131.3 * BODY, 714.8 * BODY, 611.7 * BODY)} src={torsoImg.src} width={torsoImg.attributes.width} height={torsoImg.attributes.height} alt="" {...load} />
             </div>
           )}
           <div class="r-thigh" style={origin(HIP)}>

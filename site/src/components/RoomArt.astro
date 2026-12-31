@@ -1,0 +1,26 @@
+---
+import { Image } from 'astro:assets';
+import Ryder from './Ryder.astro';
+import plate from '../assets/art/room-plate.webp';
+---
+<div class="art frame anim room-art" role="img" aria-label="Illustration of a woman ryding an exercise bike in a living room at night, with a road rolling by on the television">
+  <Image src={plate} alt="" widths={[480, 800, 1200]} sizes="(max-width: 800px) 92vw, 640px" />
+  <div class="glow"></div>
+  <div class="tv">
+    <svg viewBox="0 0 292 157" preserveAspectRatio="none">
+      <rect width="292" height="157" fill="#34366b" />
+      <circle cx="146" cy="72" r="34" fill="#f0507a" />
+      <path d="M0 72V60H22V50H36V62H58V44H70V60H92V66H200V56H214V40H228V60H246V52H262V64H292V72Z" fill="#5a5fa8" />
+    </svg>
+    <div class="ground"><div class="road"><div></div></div></div>
+    <svg viewBox="0 0 292 157" preserveAspectRatio="none">
+      <g transform="translate(146 134)"><path d="M0 -4V20" stroke="#8a8fd6" stroke-width="7" stroke-linecap="round" /><path d="M-11 -26Q0 -35 11 -26L8 2H-8Z" fill="#f0507a" /><path d="M-11 -24L-17 -6M11 -24L17 -6" stroke="#e99b73" stroke-width="5" stroke-linecap="round" /><circle cy="-39" r="8" fill="#f5e9e0" /></g>
+    </svg>
+  </div>
+  <svg class="laptop" viewBox="0 0 100 300" aria-hidden="true">
+    <path d="M20 292H80M50 292V92" stroke="#5a5fa8" stroke-width="9" stroke-linecap="round" />
+    <path d="M14 88H86" stroke="#c4c1ea" stroke-width="8" stroke-linecap="round" />
+    <path d="M18 84L2 18" stroke="#f5e9e0" stroke-width="7" stroke-linecap="round" />
+  </svg>
+  <Ryder />
+</div>

@@ -11,20 +11,24 @@ const LIFT = [12, 13, 8];
 // The plates came back a touch greener than the page navy.
 const PLATE_LIFT = [18, 13, 8];
 
-for (const name of ['plate-wide', 'plate-tall']) {
-  const { data, info } = await sharp(raw(name)).removeAlpha().linear(GAIN, PLATE_LIFT).raw().toBuffer({ resolveWithObject: true });
-  // Pull the sun from the model's hot pink to the site pink, #F0507A.
-  for (let i = 0; i < data.length; i += 3) {
-    const pink = Math.max(0, Math.min(1, (data[i] - data[i + 1] - 50) / 130));
-    [240, 80, 122].forEach((v, c) => { data[i + c] += (v - data[i + c]) * pink; });
-  }
+// Pull the model's hot pink to the site pink, #F0507A, keeping darker folds darker.
+function sitePink(data, i) {
+  const amount = Math.max(0, Math.min(1, (data[i] - data[i + 1] - 70) / 110));
+  const shade = Math.min(1, data[i] / 240);
+  [240, 80, 122].forEach((v, c) => { data[i + c] += (v * shade - data[i + c]) * amount; });
+}
+
+for (const name of ['plate-wide', 'plate-tall', 'room-plate']) {
+  const file = name === 'room-plate' ? raw(name).replace('/rig/', '/') : raw(name);
+  const { data, info } = await sharp(file).removeAlpha().linear(GAIN, PLATE_LIFT).raw().toBuffer({ resolveWithObject: true });
+  for (let i = 0; i < data.length; i += 3) sitePink(data, i);
   await sharp(data, { raw: info }).webp({ quality: 82, effort: 6 }).toFile(out(name));
 }
 
 // The transparent layers carry faint haze, so cut the low end of the alpha,
 // then trim to the artwork. Bounds are printed in rig units (900 per side)
 // for src/lib/pedaling.mjs.
-for (const name of ['bike', 'torso']) {
+for (const name of ['bike', 'torso', 'lean-bike', 'lean-body']) {
   const { data, info } = await sharp(raw(name)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width, height } = info;
   let [x0, y0, x1, y1] = [width, height, 0, 0];
@@ -32,6 +36,7 @@ for (const name of ['bike', 'torso']) {
     const a = Math.max(0, Math.min(255, ((data[i + 3] - 70) * 255) / 150));
     data[i + 3] = a;
     for (let c = 0; c < 3; c++) data[i + c] = Math.min(255, data[i + c] * GAIN[c] + LIFT[c]);
+    if (name === 'lean-body') sitePink(data, i);
     if (a > 200) {
       const x = (i / 4) % width, y = Math.floor(i / 4 / width);
       x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
