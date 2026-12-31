@@ -2,7 +2,7 @@
 namespace app
 
 @derive(Copy, Eq, Show)
-pub enum Page { Ryde, Bike, Lean, Console, Tuning, Debug }
+pub enum Page { Ryde, Bike, Lean, Voice, Console, Tuning, Debug }
 
 pub enum Msg {
     Tick
@@ -18,6 +18,12 @@ pub enum Msg {
     Gesture
     GestureButton { button: u32 }
     TryGesture
+    Voice
+    German { on: bool }
+    Command { at: u64, change: Change }
+    OpenCommand { at: Option<u64> }
+    AddCommand
+    ResetCommands { sure: bool }
     Center
     Scan
     Connect { device: u32 }
@@ -51,8 +57,19 @@ pub enum Msg {
     Fullscreen
 }
 
+/// What can be done to a spoken command.
+pub enum Change {
+    Name { text: str }
+    Phrases { text: str }
+    Button { button: u32 }
+    Press { press: ride.Press }
+    Switch
+    Test
+    Delete
+}
+
 /// The pages in the order of the side bar, opened with Command and their number.
-pub const PAGES: [(Page, str); 6] = [(Page.Ryde, "Ryde"), (Page.Bike, "Bike"), (Page.Lean, "Lean"), (Page.Console, "PS5"), (Page.Tuning, "Tuning"), (Page.Debug, "Bluetooth debug")]
+pub const PAGES: [(Page, str); 7] = [(Page.Ryde, "Ryde"), (Page.Bike, "Bike"), (Page.Lean, "Lean"), (Page.Voice, "Voice controls"), (Page.Console, "PS5"), (Page.Tuning, "Tuning"), (Page.Debug, "Bluetooth debug")]
 
 /// Starts on a page or with a simulated bike: `--page PS5 --preset Sprint --lean 12`. `--search IP` looks for consoles only there. `--start` begins the Ryde at once.
 pub fn App.launch(mut s: App, args: [str]) {
@@ -77,6 +94,9 @@ pub enum Dial {
     ThrottleMin, ThrottleCurve, TapMin, TapMax, TapCurve, BrakeStrength, BrakeDelay
     Deadzone, FullLean, Sensitivity, LeanCurve, Smoothing
     GestureShow, GesturePress, GestureCooldown
+    /// How long the command being edited holds its buttons.
+    CommandMs
+    VoiceCooldown
     Bitrate
 }
 
@@ -103,6 +123,17 @@ pub struct App {
     /// The picture `gesture` last took in.
     pub looked_at: u64 = 0
     pub gesture: ride.Gesture = ride.Gesture {}
+    pub voice: ride.Voice = ride.Voice {}
+    pub mic: i32 = mac.MIC_OFF
+    pub mic_level: f64 = 0.0
+    /// The newest words the microphone picked up.
+    pub heard: str = ""
+    /// The spoken command being edited.
+    pub editing: Option<u64> = .None
+    /// Asked whether to really reset the commands.
+    pub resetting: bool = false
+    /// The microphone has to be told what to listen for.
+    pub relisten: bool = true
     pub scanning: bool = false
     pub setup: Setup = Setup {}
     pub errands: Vec<Errand> = []
@@ -137,6 +168,8 @@ pub fn App.dial(s: App, d: Dial) -> f64 {
         .BrakeStrength => r.brake_strength, .BrakeDelay => r.brake_delay_ms
         .Deadzone => l.deadzone, .FullLean => l.full, .Sensitivity => l.sensitivity, .LeanCurve => l.curve, .Smoothing => l.smoothing_ms
         .GestureShow => s.settings.gesture.show_ms, .GesturePress => s.settings.gesture.press_ms, .GestureCooldown => s.settings.gesture.cooldown_ms
+        .CommandMs => if s.editing is .Some(i) && i < s.settings.voice.commands.len() { s.settings.voice.commands[i].ms } else { 0.0 }
+        .VoiceCooldown => s.settings.voice.cooldown_ms
         .Bitrate => s.settings.video.kbps.to_f64() / 1000.0
     }
 }
@@ -169,6 +202,8 @@ priv fn App.turn(mut s: App, d: Dial, x: f64) {
         .GestureShow => { s.settings.gesture.show_ms = x }
         .GesturePress => { s.settings.gesture.press_ms = x }
         .GestureCooldown => { s.settings.gesture.cooldown_ms = x }
+        .CommandMs => { if s.editing is .Some(i) && i < s.settings.voice.commands.len() { s.settings.voice.commands[i].ms = x } }
+        .VoiceCooldown => { s.settings.voice.cooldown_ms = x }
         .Bitrate => { s.settings.video.kbps = std.f64.round(x * 1000.0).to_u32() }
     }
     s.unsaved = true
@@ -186,8 +221,37 @@ pub fn App.advance(mut s: App, dt_ms: f64) {
         s.gesture.observe(middle_finger(s.fingers, s.landmarks.aspect))
     }
     s.pad = pad.merge(pad.merge(bike, s.hands), s.gesture.step(s.settings.gesture, dt_ms))
+    s.pad = pad.merge(s.pad, s.voice.step(s.settings.voice, dt_ms))
     s.distance_m += speed / 3600.0 * dt_ms
     if speed > 0.0 || s.cadence() > 0.0 { s.moving_ms += dt_ms }
+}
+
+/// After any change to the voice settings.
+priv fn App.voice_changed(mut s: App) { s.voice.clear(); s.relisten = true; s.unsaved = true }
+
+/// Takes in what the microphone picked up: the transcript's number, a tab and its words so far.
+pub fn App.hear_voice(mut s: App, line: str) {
+    if !s.settings.voice.on { return }
+    let parts = line.split("\t")
+    if parts.len() != 2 { return }
+    s.heard = parts[1].clone()
+    // While a command is being edited, saying it only shows how it was understood.
+    if s.editing is .Some(_) && !s.playing { return }
+    s.voice.hear(s.settings.voice, std.num.parse_u64(parts[0]) ?? 0, parts[1])
+}
+
+priv fn App.change(mut s: App, at: u64, move change: Change) {
+    if at >= s.settings.voice.commands.len() { return }
+    match move change {
+        .Name { text } => { s.settings.voice.commands[at].name = text }
+        .Phrases { text } => { s.settings.voice.commands[at].phrases = text }
+        .Button { button } => { s.settings.voice.commands[at].buttons = s.settings.voice.commands[at].buttons ^ button }
+        .Press { press } => { s.settings.voice.commands[at].press = press }
+        .Switch => { s.settings.voice.commands[at].on = !s.settings.voice.commands[at].on }
+        .Test => { let c = s.settings.voice.commands[at].clone(); s.voice.carry_out(c); return }
+        .Delete => { s.settings.voice.commands = [s.settings.voice.commands[i].clone() for i in 0..s.settings.voice.commands.len() if i != at]; s.editing = .None }
+    }
+    s.voice_changed()
 }
 
 pub fn App.ask(mut s: App, status: str, move job: Job) {
@@ -217,6 +281,8 @@ pub fn App.on(mut s: App, move msg: Msg) {
             if s.page == .Console && page != .Console && s.setup.signing != .No { let same = s.setup.step; s.go_to(same) }
             if page == .Console { s.setup.search_at = 0; s.setup.focus = s.setup.step == .Pin }
             s.page = page
+            s.editing = .None
+            s.resetting = false
         }
         .Simulate { on } => { s.simulate = on }
         .Pick { preset } => { let (c, v) = preset.values(); s.sim_cadence = c; s.sim_speed = v }
@@ -229,6 +295,22 @@ pub fn App.on(mut s: App, move msg: Msg) {
         .Gesture => { s.settings.gesture.on = !s.settings.gesture.on; s.unsaved = true }
         .GestureButton { button } => { s.settings.gesture.buttons = s.settings.gesture.buttons ^ button; s.unsaved = true }
         .TryGesture => { s.gesture.fire() }
+        .Voice => { s.settings.voice.on = !s.settings.voice.on; s.heard = ""; s.voice_changed() }
+        .German { on } => { s.settings.voice.german = on; s.heard = ""; s.voice_changed() }
+        .Command { at, change } => s.change(at, change)
+        .OpenCommand { at } => { s.editing = at; s.voice.clear() }
+        .AddCommand => {
+            // On top, where it is in view.
+            let all: Vec<ride.Command> = [ride.Command { name: "My command", buttons: pad.CROSS }]
+            for c in std.mem.take(mut s.settings.voice.commands) { all.push(c.clone()) }
+            s.settings.voice.commands = all
+            s.editing = .Some(0)
+            s.voice_changed()
+        }
+        .ResetCommands { sure } => {
+            s.resetting = !sure && !s.resetting
+            if sure { s.settings.voice.commands = ride.default_commands(); s.editing = .None; s.voice_changed() }
+        }
         .Center => { s.ryde.lean.calibrate(); s.settings.lean_center = s.ryde.lean.center; s.unsaved = true }
         .Scan => { s.scanning = !s.scanning }
         .Connect { device } => {

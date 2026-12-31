@@ -98,3 +98,25 @@ pub extern service Web {
     fn request(url: [u8], authorization: [u8], form: [u8]) = "lr_https"
     fn next(mut out: [u8]) -> u64 = "lr_signin_next"
 }
+
+pub const MIC_OFF: i32 = 0
+pub const MIC_ASKING: i32 = 1
+pub const MIC_DENIED: i32 = 2
+pub const SPEECH_DENIED: i32 = 3
+pub const MIC_MISSING: i32 = 4
+pub const LANGUAGE_MISSING: i32 = 5
+pub const DICTATION_OFF: i32 = 6
+pub const MIC_ON: i32 = 7
+
+/// The microphone and the Mac's own speech recognition. Nothing is sent anywhere.
+pub extern service Voice {
+    /// Listens in a language such as en-US and expects these phrases, one per line. Call it again to change either.
+    fn listen(language: [u8], phrases: [u8]) = "lr_voice_listen"
+    fn stop() = "lr_voice_stop"
+    /// One of the constants above.
+    fn state() -> i32 = "lr_voice_state"
+    /// How loud it is, from 0 to 1.
+    fn level() -> f32 = "lr_voice_level"
+    /// Copies the next transcript into `out`: its number, a tab and all words so far. 0 when there is none.
+    fn next(mut out: [u8]) -> u64 = "lr_voice_next"
+}

@@ -1,0 +1,259 @@
+/// Spoken commands: finds their phrases in what the Mac wrote down, and the buttons they press.
+namespace ride
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Press {
+    /// Down for a moment.
+    Tap
+    /// Down for `ms`.
+    Hold
+    /// Tapped quickly for `ms`.
+    Burst
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Command {
+    pub name: str = ""
+    /// What to say, with commas between alternatives.
+    pub phrases: str = ""
+    pub buttons: u32 = 0
+    pub press: Press = .Tap
+    pub ms: f64 = 1000.0
+    pub on: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VoiceConfig {
+    /// Off until asked for: it needs the microphone.
+    pub on: bool = false
+    pub german: bool = false
+    /// The shortest time before the same command counts again.
+    pub cooldown_ms: f64 = 1200.0
+    pub commands: Vec<Command> = default_commands()
+}
+
+/// What a command can press, in the order of the settings.
+pub const VOICE_BUTTONS: [(u32, str); 18] = [
+    (pad.CROSS, "Cross"), (pad.CIRCLE, "Circle"), (pad.SQUARE, "Square"), (pad.TRIANGLE, "Triangle"), (pad.UP, "Up"), (pad.DOWN, "Down"), (pad.LEFT, "Left"), (pad.RIGHT, "Right")
+    (USE_L2, "L2"), (pad.L1, "L1"), (pad.L3, "L3"), (USE_R2, "R2"), (pad.R1, "R1"), (pad.R3, "R3"), (pad.TOUCHPAD, "Touchpad"), (pad.OPTIONS, "Options"), (pad.CREATE, "Create"), (pad.PS, "PS")
+]
+
+/// Best guesses for GTA 6's Default control scheme, put together from players' guides. Everyone can edit them in the app.
+///
+/// Some commands share a button, because the game itself decides by the situation:
+/// - Triangle picks a bike up on foot and gets off it while ryding. "Pick up" taps it and "get off" holds it.
+/// - Circle hops on a bike and crouches on foot.
+/// - R1 gives the middle finger only with the gun put away; "holster" does that. The gesture for the webcam uses R1 too.
+pub fn default_commands() -> Vec<Command> {
+    [
+        Command { name: "Kick while ryding", phrases: "fuck off, piss off, verpiss dich, hau ab", buttons: pad.SQUARE }
+        Command { name: "Pick up the bike", phrases: "pick up, aufheben, heb auf", buttons: pad.TRIANGLE }
+        Command { name: "Bunny hop", phrases: "bunny hop, hop, jump, hüpfen, spring", buttons: pad.CIRCLE }
+        Command { name: "Get off the bike", phrases: "get off, absteigen, steig ab", buttons: pad.TRIANGLE, press: .Hold, ms: 600.0 }
+        Command { name: "Sprint", phrases: "sprint, go go go, faster, schneller", buttons: pad.CROSS, press: .Burst, ms: 3000.0 }
+        // L2 also reverses once the bike stands still, so it lets go by itself.
+        Command { name: "Brake", phrases: "stop, brake, slow down, bremsen, stopp", buttons: USE_L2, press: .Hold, ms: 1500.0 }
+        Command { name: "Ring the bell", phrases: "horn, ring ring, honk, hupe, klingel", buttons: pad.L3 }
+        Command { name: "Look behind", phrases: "look back, behind me, schau zurück, hinter mir", buttons: pad.R3, press: .Hold, ms: 1500.0 }
+        Command { name: "Middle finger", phrases: "flip off, middle finger, mittelfinger, stinkefinger", buttons: pad.R1, press: .Hold, ms: 600.0 }
+        // The prompt on screen can ask for another button.
+        Command { name: "Greet somebody", phrases: "wave, hey, hello, hallo, winken", buttons: USE_L2 | pad.CROSS, press: .Hold, ms: 600.0 }
+        Command { name: "Put the gun away", phrases: "holster, gun away, waffe weg", buttons: pad.L1 }
+        Command { name: "Crouch", phrases: "duck, crouch, duck down, ducken", buttons: pad.CIRCLE }
+        Command { name: "Open the map", phrases: "map, open map, karte", buttons: pad.TOUCHPAD }
+        Command { name: "Take out the phone", phrases: "phone, my phone, telefon", buttons: pad.UP }
+        // The game has no button for photos. Holding Create makes the PS5 take a screenshot.
+        Command { name: "Take a screenshot", phrases: "photo, selfie, screenshot, foto", buttons: pad.CREATE, press: .Hold, ms: 1000.0 }
+        Command { name: "Pause", phrases: "pause, menu, menü", buttons: pad.OPTIONS }
+    ]
+}
+
+/// Lower case words without punctuation. Umlauts are spelled out, so "menü" and "menue" are the same.
+pub fn words_of(text: str) -> Vec<str> {
+    let t = std.text.lower(text)
+    for r in [("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"), ("é", "e"), ("è", "e"), ("'", ""), ("’", "")] { t = t.replace(r.0, r.1) }
+    let words: Vec<str> = []
+    let word = ""
+    for c in t.chars() {
+        // Stars stay: dictation may write "f***".
+        if std.text.is_alphanumeric(c) || c == '*' { std.text.push_char(mut word, c) } else if !word.is_empty() { words.push(std.mem.take(mut word)) }
+    }
+    if !word.is_empty() { words.push(word) }
+    words
+}
+
+/// The alternatives of a command, each as its words.
+pub fn Command.spoken(c: Command) -> Vec<Vec<str>> {
+    let all: Vec<Vec<str>> = []
+    for p in c.phrases.split(",") {
+        let words = words_of(p)
+        if !words.is_empty() { all.push(words) }
+    }
+    all
+}
+
+/// Whether both commands listen for the same phrase.
+pub fn Command.clashes(a: Command, b: Command) -> bool {
+    for x in a.spoken() { for y in b.spoken() { if joined(x) == joined(y) { return true } } }
+    false
+}
+
+/// The phrases to tell the speech model about, one per line. It takes at most 100.
+pub fn VoiceConfig.vocabulary(c: VoiceConfig) -> str {
+    let lines: Vec<str> = []
+    for k in c.commands {
+        if !k.on { continue }
+        for p in k.phrases.split(",") { if !p.trim().is_empty() && lines.len() < 100 { lines.push(p.trim().clone()) } }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// How many letters may be wrong. Short words get none: "horn" and "corn" are different words.
+priv fn leeway(letters: u64) -> u64 { if letters < 6 { 0 } else if letters < 10 { 1 } else { 2 } }
+
+/// A word censored with stars fits any word that agrees in the other letters.
+priv fn censored(said: str, wanted: str) -> bool {
+    let n = said.len()
+    if n != wanted.len() || n == 0 || said.byte(0) == 0x2A { return false }
+    for i in 0..n { if said.byte(i) != 0x2A && said.byte(i) != wanted.byte(i) { return false } }
+    true
+}
+
+priv fn joined(words: [str]) -> str {
+    let all = ""
+    for w in words { all = "$all$w" }
+    all
+}
+
+/// How far the words are from the phrase, or nothing if too far.
+priv fn distance(said: [str], phrase: [str]) -> Option<u64> {
+    let (a, b) = (joined(said), joined(phrase))
+    // Joined, so that "pickup" is "pick up".
+    if a == b { return .Some(0) }
+    if a.contains("*") { return if censored(a, b) { .Some(0) } else { .None } }
+    if said.len() != phrase.len() { return .None }
+    std.text.damerau_levenshtein(a, b, leeway(std.num.min(a.len(), b.len())))
+}
+
+@derive(Copy)
+priv struct Match { at: u64, start: u64, end: u64, off: u64 }
+
+@derive(Copy)
+priv struct Active { buttons: u32, press: Press, ms: f64, ms_ago: f64 }
+
+@derive(Copy)
+priv struct Resting { at: u64, left_ms: f64 }
+
+/// Follows a transcript that grows and is corrected while somebody speaks, and holds the buttons of what was said.
+pub struct Voice {
+    pub number: u64 = 0
+    words: Vec<str> = []
+    /// Words that have been dealt with.
+    used: u64 = 0
+    quiet_ms: f64 = 0.0
+    /// There is a command, but it could become a longer one with the next words.
+    waiting: bool = false
+    active: Vec<Active> = []
+    resting: Vec<Resting> = []
+    /// The last command that was carried out.
+    pub last: str = ""
+    pub last_ms_ago: f64 = 1.0e9
+}
+
+/// How long to wait for the rest of a longer command.
+priv const MORE_MS: f64 = 500.0
+priv const TAP_MS: f64 = 120.0
+/// One press and release of a burst.
+priv const BEAT_MS: f64 = 160.0
+
+/// Takes in the whole of transcript `number` so far.
+pub fn Voice.hear(mut v: Voice, c: VoiceConfig, number: u64, text: str) {
+    let words = words_of(text)
+    let same: u64 = 0
+    while same < words.len() && same < v.words.len() && words[same] == v.words[same] { same += 1 }
+    // The speech model may also begin again within a transcript.
+    if number != v.number || same == 0 { v.used = 0 } else { v.used = std.num.min(v.used, words.len()) }
+    v.number = number
+    v.words = words
+    v.quiet_ms = 0.0
+    v.scan(c, false)
+}
+
+/// The first command from the word `from` on; among those, the closest and then the longest.
+priv fn find(c: VoiceConfig, words: [str], from: u64) -> Option<Match> {
+    for start in from..words.len() {
+        let best: Option<Match> = .None
+        for at in 0..c.commands.len() {
+            if !c.commands[at].on { continue }
+            for phrase in c.commands[at].spoken() {
+                for n in std.num.max(phrase.len(), 2) - 1..phrase.len() + 2 {
+                    if start + n > words.len() { continue }
+                    if distance(words[start..start + n], phrase) is .Some(off) {
+                        let better = if best is .Some(b) { off < b.off || (off == b.off && start + n > b.end) } else { true }
+                        if better { best = .Some(Match { at, start, end: start + n, off }) }
+                    }
+                }
+            }
+        }
+        if best is .Some(_) { return best }
+    }
+    .None
+}
+
+/// Whether some phrase goes on after these words.
+priv fn has_longer(c: VoiceConfig, said: [str]) -> bool {
+    for k in c.commands {
+        if !k.on { continue }
+        for phrase in k.spoken() {
+            if phrase.len() > said.len() && joined(phrase[0..said.len()]) == joined(said) { return true }
+        }
+    }
+    false
+}
+
+priv fn Voice.scan(mut v: Voice, c: VoiceConfig, done: bool) {
+    v.waiting = false
+    while find(c, v.words, v.used) is .Some(m) {
+        if !done && has_longer(c, v.words[m.start..v.words.len()]) { v.waiting = true; return }
+        v.used = m.end
+        let rests = false
+        for r in v.resting { if r.at == m.at { rests = true } }
+        if rests { continue }
+        v.resting.push(Resting { at: m.at, left_ms: c.cooldown_ms })
+        v.carry_out(c.commands[m.at])
+    }
+}
+
+/// Presses the buttons of a command.
+pub fn Voice.carry_out(mut v: Voice, c: Command) {
+    v.active.push(Active { buttons: c.buttons, press: c.press, ms: if c.press is .Tap { TAP_MS } else { c.ms }, ms_ago: 0.0 })
+    v.last = c.name.clone()
+    v.last_ms_ago = 0.0
+}
+
+/// Forgets everything, as when the commands were changed or the microphone was turned off.
+pub fn Voice.clear(mut v: Voice) {
+    v.used = v.words.len()
+    v.waiting = false
+    v.active.clear()
+    v.resting.clear()
+}
+
+/// Advances by `dt_ms` and answers with what to press.
+pub fn Voice.step(mut v: Voice, c: VoiceConfig, dt_ms: f64) -> pad.State {
+    let dt = std.f64.clamp(dt_ms, 0.0, 250.0)
+    v.quiet_ms += dt
+    v.last_ms_ago += dt
+    for i in 0..v.resting.len() { v.resting[i].left_ms -= dt }
+    v.resting.retain({ r => r.left_ms > 0.0 })
+    for i in 0..v.active.len() { v.active[i].ms_ago += dt }
+    v.active.retain({ a => a.ms_ago < a.ms + lead_of(a.buttons) })
+    if v.waiting && v.quiet_ms >= MORE_MS { v.scan(c, true) }
+    let out = pad.State {}
+    for a in v.active {
+        let since = a.ms_ago - lead_of(a.buttons)
+        let up = a.press is .Burst && since >= 0.0 && since % BEAT_MS >= BEAT_MS / 2.0
+        if !up { out = pad.merge(out, held(a.buttons, a.ms_ago)) }
+    }
+    out
+}

@@ -157,3 +157,81 @@ test "app: Enter pairs once the PIN is complete" {
     s.setup.pin = "12345678"
     assert press(mut s, .Enter, ui.Mods {}) && s.busy && s.jobs[0] is .Pair { .. }
 }
+
+test "app: a spoken command presses its button on top of pedalling, and only when voice is on" {
+    let s = App {}
+    s.on(.Pick { preset: .Fast })
+    after(mut s, 1000)
+    s.hear_voice("1\tfuck off")
+    s.advance(8.0)
+    assert !s.pad.pressed(pad.SQUARE)
+    s.on(.Voice)
+    s.hear_voice("1\tFuck")
+    s.hear_voice("1\tFuck off")
+    s.advance(8.0)
+    assert s.pad.pressed(pad.SQUARE) && s.pad.r2 > 200 && s.heard == "Fuck off" && s.voice.last == "Kick while ryding"
+    after(mut s, 200)
+    assert !s.pad.pressed(pad.SQUARE)
+    s.hear_voice("2\tpick up")
+    s.advance(8.0)
+    assert s.pad.pressed(pad.TRIANGLE)
+    s.hear_voice("no number")
+    s.hear_voice("")
+}
+
+test "app: spoken commands can be added, edited, tested, deleted and reset" {
+    let s = App { page: .Voice }
+    let n = s.settings.voice.commands.len()
+    s.on(.Voice)
+    s.on(.AddCommand)
+    assert s.settings.voice.commands.len() == n + 1 && s.editing is .Some(0)
+    s.on(.Command { at: 0, change: .Phrases { text: "Banana split" } })
+    s.on(.Command { at: 0, change: .Button { button: pad.CROSS } })
+    s.on(.Command { at: 0, change: .Button { button: pad.L1 } })
+    s.on(.Command { at: 0, change: .Press { press: .Hold } })
+    s.on(.Turn { dial: .CommandMs, to: 400.0 })
+    // Saying it while editing only shows what was understood.
+    s.hear_voice("1\tbanana split")
+    s.advance(8.0)
+    assert !s.pad.pressed(pad.L1) && s.heard == "banana split"
+    s.on(.OpenCommand { at: .None })
+    s.hear_voice("2\tbanana split")
+    after(mut s, 300)
+    assert s.pad.pressed(pad.L1) && !s.pad.pressed(pad.CROSS)
+    after(mut s, 200)
+    assert !s.pad.pressed(pad.L1)
+    s.on(.Command { at: 0, change: .Test })
+    s.advance(8.0)
+    assert s.pad.pressed(pad.L1)
+    let back = std.json.decode<Settings>(std.json.encode(s.settings)) catch { _ => Settings {} }
+    assert back.voice == s.settings.voice && back.voice.on
+    s.on(.Command { at: 0, change: .Switch })
+    after(mut s, 2000)
+    s.hear_voice("3\tbanana split")
+    s.advance(8.0)
+    assert !s.pad.pressed(pad.L1)
+    s.on(.Command { at: 0, change: .Delete })
+    assert s.settings.voice.commands.len() == n
+    s.on(.Command { at: 0, change: .Delete })
+    s.on(.Command { at: 99, change: .Delete })
+    s.on(.ResetCommands { sure: false })
+    assert s.resetting && s.settings.voice.commands.len() == n - 1
+    s.on(.ResetCommands { sure: true })
+    assert !s.resetting && s.settings.voice.commands == ride.default_commands()
+    // Settings from before there were voice controls.
+    let old = std.json.decode<Settings>("{\"host\":\"a\"}") catch { _ => Settings {} }
+    assert old.voice == ride.VoiceConfig {} && !old.voice.on
+}
+
+test "app: the last spoken command shows over the game" {
+    let s = App { playing: true, pictures: 1 }
+    s.on(.Voice)
+    for said in ["", "bunny hop"] {
+        s.hear_voice("1\t$said")
+        let w = ui.Scene.open<Msg>(1024, 1180.0, 780.0)
+        let sh = ui.FakeShell {}
+        let lamp = ui.key("stage").child("over").child("line").child("small").child("said").child("t")
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        if said.is_empty() { assert w.slab.v.decl.find(lamp) is .None } else { assert w.a11y.speak(lamp).contains("Bunny hop") }
+    }
+}

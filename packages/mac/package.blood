@@ -4,9 +4,9 @@ Package {
     ffi: Ffi {
         symbols: ["lr_*"]
         macos: Link {
-            c_sources: ["shim/video.m", "shim/audio.m", "shim/bluetooth.m", "shim/camera.m", "shim/input.m", "shim/signin.m"]
+            c_sources: ["shim/video.m", "shim/audio.m", "shim/bluetooth.m", "shim/camera.m", "shim/input.m", "shim/signin.m", "shim/voice.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["AppKit", "AVFoundation", "CoreBluetooth", "CoreMedia", "CoreVideo", "Foundation", "GameController", "VideoToolbox", "Vision", "WebKit"]
+            frameworks: ["AppKit", "AVFoundation", "CoreBluetooth", "CoreMedia", "CoreVideo", "Foundation", "GameController", "Speech", "VideoToolbox", "Vision", "WebKit"]
         }
     }
 }

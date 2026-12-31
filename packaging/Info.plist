@@ -19,15 +19,19 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.0.3</string>
+	<string>0.0.4</string>
 	<key>CFBundleVersion</key>
-	<string>3</string>
+	<string>4</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>LeonidaRyder uses Bluetooth to read speed and cadence from your exercise bike.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>LeonidaRyder listens for the voice commands you set up. The sound stays on this Mac.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>LeonidaRyder uses the Mac's own speech recognition to find voice commands in what you say. It works offline, and nothing is sent to Apple.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>LeonidaRyder uses the camera to see which way you lean, so that you can steer, and your hand if you turn on the middle finger. The picture stays on this Mac.</string>
 	<key>NSHighResolutionCapable</key>

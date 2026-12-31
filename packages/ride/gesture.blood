@@ -111,7 +111,18 @@ pub fn Gesture.observe(mut g: Gesture, seen: bool) { g.seen = seen; g.seen_ms_ag
 
 pub fn Gesture.fire(mut g: Gesture) { g.fired_ms_ago = 0.0; g.ready = false }
 
-priv fn lead(c: GestureConfig) -> f64 { if (c.buttons & USE_L2) != 0 && c.buttons != USE_L2 { LEAD_MS } else { 0.0 } }
+priv fn lead_of(buttons: u32) -> f64 { if (buttons & USE_L2) != 0 && buttons != USE_L2 { LEAD_MS } else { 0.0 } }
+priv fn lead(c: GestureConfig) -> f64 { lead_of(c.buttons) }
+
+/// These buttons, pressed `ms_ago`.
+priv fn held(buttons: u32, ms_ago: f64) -> pad.State {
+    let rest = ms_ago >= lead_of(buttons)
+    pad.State {
+        buttons: if rest { buttons & 0xFFFF } else { 0 }
+        l2: if (buttons & USE_L2) != 0 { 255 } else { 0 }
+        r2: if rest && (buttons & USE_R2) != 0 { 255 } else { 0 }
+    }
+}
 
 pub fn Gesture.pressing(g: Gesture, c: GestureConfig) -> bool { g.fired_ms_ago < c.press_ms + lead(c) }
 
@@ -132,11 +143,5 @@ pub fn Gesture.step(mut g: Gesture, c: GestureConfig, dt_ms: f64) -> pad.State {
     }
     let rested = g.fired_ms_ago >= c.press_ms + lead(c) + c.cooldown_ms
     if c.on && g.ready && rested && g.shown_ms >= c.show_ms { g.fire() }
-    if !g.pressing(c) { return pad.State {} }
-    let rest = g.fired_ms_ago >= lead(c)
-    pad.State {
-        buttons: if rest { c.buttons & 0xFFFF } else { 0 }
-        l2: if (c.buttons & USE_L2) != 0 { 255 } else { 0 }
-        r2: if rest && (c.buttons & USE_R2) != 0 { 255 } else { 0 }
-    }
+    if g.pressing(c) { held(c.buttons, g.fired_ms_ago) } else { pad.State {} }
 }

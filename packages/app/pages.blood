@@ -358,6 +358,7 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
         v.spacer("fill", .Fill, .Fill)
         lamp(mut v, "bike_lamp", if s.simulate { "Simulated bike" } else { "Bike" }, s.simulate || s.link.connected() is .Some(_))
         lamp(mut v, "cam_lamp", "Webcam", s.camera == mac.CAMERA_ON)
+        lamp(mut v, "mic_lamp", "Microphone", s.mic == mac.MIC_ON)
         lamp(mut v, "pad_lamp", "Controller", s.gamepad)
         lamp(mut v, "ps5_lamp", "PS5 paired", s.settings.paired is .Some(_))
     }
@@ -391,6 +392,7 @@ priv fn stage(mut v: ui.View<Msg>, s: App) {
                     }
                     v.col("small", ui.Box { w: .Hug, gap: 6.0, pad: ui.Insets.all(10.0), style: glass }) { mut v =>
                         if s.gesture.showing() || s.gesture.pressing(s.settings.gesture) { gesture_lamp(mut v, "finger", s) }
+                        if s.voice.last_ms_ago < 2000.0 { voice_lamp(mut v, "said", s) }
                         pad_drawing(mut v, "pad", s.pad, 200.0)
                         soft(mut v, "help", "Esc ends · H hides · F full screen · G centre")
                     }
@@ -414,6 +416,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
                 .Ryde => ryde_page(mut v, s, w - 244.0)
                 .Bike => bike_page(mut v, s)
                 .Lean => lean_page(mut v, s)
+                .Voice => voice_page(mut v, s, w - 244.0)
                 .Console => console_page(mut v, s)
                 .Tuning => tuning_page(mut v, s)
                 .Debug => debug_page(mut v, s, h)

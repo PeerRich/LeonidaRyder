@@ -1,0 +1,140 @@
+namespace ride
+
+/// Says something in a transcript of its own, lets time pass and answers with the names of what was carried out.
+priv fn say(mut v: Voice, c: VoiceConfig, partials: [str]) -> str {
+    let names: Vec<str> = []
+    let number = v.number + 1
+    for p in partials {
+        v.last = ""
+        v.hear(c, number, p)
+        if !v.last.is_empty() { names.push(v.last.clone()) }
+        v.last = ""
+        let _ = v.step(c, 100.0)
+        if !v.last.is_empty() { names.push(v.last.clone()) }
+    }
+    for _ in 0..20u64 {
+        v.last = ""
+        let _ = v.step(c, 100.0)
+        if !v.last.is_empty() { names.push(v.last.clone()) }
+    }
+    std.text.join(names, ", ")
+}
+
+priv fn once(text: str) -> str { let v = Voice {}; say(mut v, VoiceConfig {}, [text.clone()]) }
+
+test "voice: text is reduced to plain words" {
+    assert std.text.join(words_of("  Fuck OFF!! "), "|") == "fuck|off"
+    assert std.text.join(words_of("Menü, Straße… don’t"), "|") == "menue|strasse|dont"
+    assert words_of("?!").is_empty() && words_of("").is_empty()
+}
+
+test "voice: Peer's two commands press Square and Triangle" {
+    let c = VoiceConfig {}
+    let v = Voice {}
+    v.hear(c, 1, "Fuck")
+    assert v.step(c, 8.0) == pad.State {}
+    v.hear(c, 1, "Fuck off")
+    assert v.step(c, 8.0) == pad.State { buttons: pad.SQUARE }
+    // A tap.
+    assert v.step(c, 120.0) == pad.State {}
+    v.hear(c, 2, "Pick up")
+    assert v.step(c, 8.0) == pad.State { buttons: pad.TRIANGLE }
+    assert once("get the fuck off") == "Kick while ryding"
+}
+
+test "voice: every default phrase leads to its own command" {
+    let c = VoiceConfig {}
+    let n: u64 = 0
+    for a in 0..c.commands.len() {
+        let k = c.commands[a]
+        assert k.buttons != 0 && k.on
+        for p in k.phrases.split(",") { assert once(p) == k.name; n += 1 }
+        for b in 0..a { assert !k.clashes(c.commands[b]) }
+    }
+    assert n > 50 && n <= 100
+    let lines: u64 = 0
+    for _ in c.vocabulary().split("\n") { lines += 1 }
+    assert lines == n
+}
+
+test "voice: small mistakes are forgiven, other words are not" {
+    assert once("fuck of") == "Kick while ryding" && once("Pickup") == "Pick up the bike" && once("bunny hopp") == "Bunny hop"
+    assert once("f*** off") == "Kick while ryding" && once("**** off") == ""
+    assert once("MENUE") == "Pause" && once("Schau zurueck") == "Look behind"
+    for other in ["corn", "shop", "cause", "maps", "off", "up", "pick", "ring", "go", "the weather is nice today", "they stopped it"] { assert once(other) == "" }
+}
+
+test "voice: a growing and corrected transcript fires once" {
+    let v = Voice {}
+    let c = VoiceConfig {}
+    assert say(mut v, c, ["Fuck", "Fuck off", "Fuck off", "Funk off", "Fuck off man", "Fuck off, man"]) == "Kick while ryding"
+    assert say(mut v, c, ["Go", "Go go", "Go go go go", "Go go go"]) == "Sprint"
+    // Several in one breath, in the order they were said.
+    assert say(mut v, c, ["pick", "pick up", "pick up bunny", "pick up bunny hop", "pick up bunny hop horn"]) == "Pick up the bike, Bunny hop, Ring the bell"
+}
+
+test "voice: the same command has to rest, others do not" {
+    let c = VoiceConfig { cooldown_ms: 1000.0 }
+    let v = Voice {}
+    v.hear(c, 1, "hop")
+    let _ = v.step(c, 200.0)
+    v.last = ""
+    v.hear(c, 1, "hop hop")
+    assert v.last == ""
+    v.hear(c, 1, "hop hop horn")
+    assert v.last == "Ring the bell"
+    for _ in 0..5u64 { let _ = v.step(c, 200.0) }
+    // What was said during the rest is not made up for.
+    v.last = ""
+    v.hear(c, 1, "hop hop horn yes")
+    assert v.last == ""
+    v.hear(c, 1, "hop hop horn yes hop")
+    assert v.last == "Bunny hop"
+    // The same words in a new transcript count again.
+    for _ in 0..6u64 { let _ = v.step(c, 200.0) }
+    v.last = ""
+    v.hear(c, 2, "hop")
+    assert v.last == "Bunny hop"
+}
+
+test "voice: own commands, switched off ones, and a longer phrase that begins like a short one" {
+    let c = VoiceConfig { commands: [
+        Command { name: "Radio", phrases: "Nächster Song", buttons: pad.LEFT }
+        Command { name: "Stop", phrases: "stop", buttons: USE_L2 }
+        Command { name: "Stop it", phrases: "stop it now", buttons: pad.CIRCLE }
+        Command { name: "Off", phrases: "banana", buttons: pad.UP, on: false }
+        Command { name: "Empty", phrases: " , ,", buttons: pad.UP }
+    ] }
+    let v = Voice {}
+    assert say(mut v, c, ["nächster", "nächster song"]) == "Radio"
+    assert say(mut v, c, ["stop", "stop it", "stop it now"]) == "Stop it"
+    // Nothing follows, so after a moment the short one it is.
+    assert say(mut v, c, ["stop"]) == "Stop"
+    assert say(mut v, c, ["banana"]) == ""
+    assert c.vocabulary() == "Nächster Song\nstop\nstop it now"
+    assert c.commands[1].clashes(Command { phrases: "halt, STOP!" }) && !c.commands[1].clashes(c.commands[2])
+}
+
+test "voice: holds, bursts and combinations" {
+    let c = VoiceConfig {}
+    let v = Voice {}
+    v.carry_out(Command { buttons: USE_L2, press: .Hold, ms: 1500.0 })
+    let down: u64 = 0
+    for _ in 0..300u64 { if v.step(c, 8.0).l2 == 255 { down += 8 } }
+    assert down >= 1480 && down <= 1520
+    // A burst taps.
+    v.carry_out(Command { buttons: pad.CROSS, press: .Burst, ms: 3000.0 })
+    let (taps, was) = (0u64, false)
+    for _ in 0..500u64 {
+        let now = v.step(c, 8.0).pressed(pad.CROSS)
+        if now && !was { taps += 1 }
+        was = now
+    }
+    assert taps >= 17 && taps <= 20
+    // L2 goes down first, and two commands add up.
+    v.carry_out(Command { buttons: USE_L2 | pad.R1, press: .Hold, ms: 600.0 })
+    v.carry_out(Command { buttons: pad.UP, press: .Hold, ms: 600.0 })
+    let s = v.step(c, 100.0)
+    assert s.l2 == 255 && s.buttons == pad.UP
+    assert v.step(c, 200.0).buttons == pad.UP | pad.R1
+}
